@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.2](https://github.com/roquerodrigo/ha-tuya-ble/compare/v1.2.1...v1.2.2) (2026-11-30)
+
+### Improvements
+
+- Updated the bundled tuya-ble-sdk library to version 0.1.4, which refreshes its own dependencies; nothing the integration exposes changes. ([#51](https://github.com/roquerodrigo/ha-tuya-ble/pull/51))
+
 ## [1.2.1](https://github.com/roquerodrigo/ha-tuya-ble/compare/v1.2.0...v1.2.1) (2026-08-30)
 
 
