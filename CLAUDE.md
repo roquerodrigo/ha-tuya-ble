@@ -48,6 +48,8 @@ Verify the pairing on PyPI before committing: the `requires_dist` of `pytest-hom
 
 `pytest`, `pytest-asyncio` and `pytest-cov` are not pinned directly: the harness pins them, so they move with it. Dependabot ignores both `homeassistant` and the harness.
 
+The Bluetooth and USB stack in the `dev` group (the packages listed after the harness in the `ignore` block of `.github/dependabot.yml`) is pinned by Home Assistant's own `bluetooth` and `usb` components, so Dependabot ignores it too and it moves with the Home Assistant bump: in the same change, set each of those pins to the version the new Home Assistant release pins.
+
 ## Architecture
 
 One config entry is one physical device, driven by Bluetooth advertisements:
