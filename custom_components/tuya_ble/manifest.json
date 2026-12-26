@@ -7,10 +7,16 @@
       "service_data_uuid": "0000a201-0000-1000-8000-00805f9b34fb"
     }
   ],
+  "categories": [
+    "garden_plants"
+  ],
   "codeowners": [
     "@roquerodrigo"
   ],
   "config_flow": true,
+  "connectivity": [
+    "bluetooth"
+  ],
   "dependencies": [
     "bluetooth_adapters"
   ],
@@ -18,6 +24,9 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/roquerodrigo/ha-tuya-ble/issues",
+  "loggers": [
+    "tuya_ble_sdk"
+  ],
   "requirements": [
     "tuya-ble-sdk==0.1.4"
   ],
