@@ -49,6 +49,7 @@ def parse_reading(
             if BATTERY_STATE in data_points
             else last_known.battery_state
         ),
+        data_points={**last_known.data_points, **data_points},
     )
 
 

@@ -13,3 +13,4 @@ class TuyaBleDiagnosticsPayload(TypedDict):
     entry: TuyaBleDiagnosticsEntry
     advertisement: JsonObject | None
     reading: JsonObject | None
+    data_points: JsonObject | None
