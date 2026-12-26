@@ -65,6 +65,7 @@ class SoilSensor:
         self.may_disconnect = asyncio.Event()
         self.may_disconnect.set()
         self.disconnecting = asyncio.Event()
+        self.asked_for_report = asyncio.Event()
         self._notify = None
         self._reassembler = PacketReassembler()
         self._sequence_number = 100
@@ -114,6 +115,7 @@ class SoilSensor:
                 self._send(frame, b"\x02" if self.accepts_pairing else b"\x01")
             case TuyaBleCommandCode.SENDER_DEVICE_STATUS:
                 self._send(frame, b"\x00")
+                self.asked_for_report.set()
                 if self.report:
                     self._send_report()
 

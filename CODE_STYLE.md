@@ -25,7 +25,7 @@ run `uv run ruff format --check .`, `uv run ruff check .` and
 
   | Package | Holds |
   |---|---|
-  | `api/` | `client.py` and `session.py` (the sensor), `account.py` (the Tuya account), `error_translation.py`, `address_mask.py`, `parsers/` (SDK data to model) and `exceptions/` |
+  | `api/` | `client.py` (the sensor), `account.py` (the Tuya account), `error_translation.py`, `address_mask.py`, `parsers/` (SDK data to model) and `exceptions/` |
   | `coordinators/` | one coordinator per file |
   | `entities/` | the base entity |
   | `flows/` | the options flow and one form schema builder per file |
