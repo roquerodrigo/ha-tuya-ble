@@ -7,6 +7,9 @@
                 "description": "Pick the Tuya BLE device you want to add.",
                 "data": {
                     "address": "Device"
+                },
+                "data_description": {
+                    "address": "The devices heard over Bluetooth that are not set up yet, by name and address."
                 }
             },
             "bluetooth_confirm": {
@@ -25,6 +28,12 @@
                     "password": "Password",
                     "country_code": "Country code",
                     "region": "Region"
+                },
+                "data_description": {
+                    "email": "The e-mail you sign in to the Tuya app with.",
+                    "password": "The password of that account.",
+                    "country_code": "The calling code of the country the account was registered in, such as 1 or 55.",
+                    "region": "Where Tuya hosts the account, usually the region of that country."
                 }
             },
             "manual": {
@@ -34,6 +43,11 @@
                     "device_id": "Device id",
                     "local_key": "Local key",
                     "product_id": "Product"
+                },
+                "data_description": {
+                    "device_id": "The device id your Tuya account shows for this device.",
+                    "local_key": "The local key your Tuya account shows for this device. It changes when the device is paired again.",
+                    "product_id": "The model of the device."
                 }
             },
             "reauth_confirm": {
@@ -79,6 +93,9 @@
                 "description": "The device is read at most once per interval, the next time it announces itself.",
                 "data": {
                     "scan_interval": "Minimum interval between readings (seconds)"
+                },
+                "data_description": {
+                    "scan_interval": "How long to wait between two readings, in seconds. A longer interval saves battery. More than one hour counts as one hour."
                 }
             }
         }
