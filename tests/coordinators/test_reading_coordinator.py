@@ -1,11 +1,13 @@
 from unittest.mock import patch
 
 import pytest
+from homeassistant.components.bluetooth import async_register_scanner
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CoreState
 
-from ..conftest import ADDRESS, CONFIG_DATA
+from ..bluetooth_proxy import LISTENER_ADDRESS, BluetoothProxy
+from ..conftest import ADDRESS, CONFIG_DATA, service_info
 from ..soil_sensor import number
 
 CHECK_SECONDS = 30
@@ -280,6 +282,31 @@ async def test_a_sensor_that_returns_shows_the_last_values(
     assert moisture() == STATE_UNAVAILABLE
     await advertise()
     assert moisture() == "42"
+
+
+@pytest.mark.usefixtures("loaded_entry")
+async def test_a_sensor_that_returns_through_a_weaker_proxy_is_available(
+    hass, advertise, clock, proxy, moisture
+):
+    """
+    Home Assistant does not announce it: another proxy still owns the sensor.
+
+    That one hears it better and cannot connect to it.
+    """
+    listener = BluetoothProxy(LISTENER_ADDRESS, connectable=False)
+    unregister = async_register_scanner(hass, listener)
+    await advertise()
+    proxy.lose(ADDRESS)
+    heard = {"rssi": -40, "source": LISTENER_ADDRESS, "connectable": False}
+    listener.hear(hass, service_info(time=clock.now, **heard))
+    await clock.tick(300)
+    listener.hear(hass, service_info(time=clock.now, **heard))
+    assert moisture() == STATE_UNAVAILABLE
+    await advertise(rssi=-90)
+    assert moisture() == STATE_UNAVAILABLE
+    await clock.fire(CHECK_SECONDS)
+    assert moisture() == "42"
+    unregister()
 
 
 async def test_an_advertisement_no_proxy_can_connect_to_does_not_count(

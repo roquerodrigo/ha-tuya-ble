@@ -68,7 +68,7 @@ def service_info(
     is_bound: bool = False,
     with_uuid: bool = True,
     connectable: bool = True,
-    time: float = 0,
+    **heard: float | str,
 ) -> BluetoothServiceInfoBleak:
     """
     Return what Home Assistant hears from a sensor.
@@ -81,18 +81,16 @@ def service_info(
     return BluetoothServiceInfoBleak(
         name="TY",
         address=address,
-        rssi=-67,
         manufacturer_data=(
             {MANUFACTURER_DATA_IDENTIFIER: uuid_record} if with_uuid else {}
         ),
         service_data={SERVICE_UUID: b"\x00" + record},
         service_uuids=[SERVICE_UUID],
-        source=PROXY_ADDRESS,
         device=BLEDevice(address=address, name="TY", details={}),
         advertisement=None,
         connectable=connectable,
-        time=time,
         tx_power=None,
+        **{"rssi": -67, "source": PROXY_ADDRESS, "time": 0} | heard,
     )
 
 
