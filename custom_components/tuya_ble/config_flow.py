@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
-import voluptuous as vol
+import probatio
 from homeassistant import config_entries
 from homeassistant.components.bluetooth import async_discovered_service_info
 from homeassistant.const import (
@@ -64,26 +64,28 @@ class TuyaBleCredentialsInput(TypedDict):
     product_id: NotRequired[str]
 
 
-def _account_schema(defaults: TuyaBleAccountCredentials | None = None) -> vol.Schema:
+def _account_schema(
+    defaults: TuyaBleAccountCredentials | None = None,
+) -> probatio.Schema:
     """Build the account form, keeping what the user already typed."""
-    return vol.Schema(
+    return probatio.Schema(
         {
-            vol.Required(
+            probatio.Required(
                 CONF_EMAIL,
-                default=defaults["email"] if defaults else vol.UNDEFINED,
+                default=defaults["email"] if defaults else probatio.UNDEFINED,
             ): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.EMAIL),
             ),
-            vol.Required(CONF_PASSWORD): selector.TextSelector(
+            probatio.Required(CONF_PASSWORD): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD),
             ),
-            vol.Required(
+            probatio.Required(
                 CONF_COUNTRY_CODE,
-                default=defaults["country_code"] if defaults else vol.UNDEFINED,
+                default=defaults["country_code"] if defaults else probatio.UNDEFINED,
             ): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
             ),
-            vol.Required(
+            probatio.Required(
                 CONF_REGION,
                 default=defaults["region"] if defaults else DEFAULT_REGION,
             ): selector.SelectSelector(
@@ -101,7 +103,7 @@ def _credentials_schema(
     defaults: TuyaBleCredentialsInput | None = None,
     *,
     ask_for_product: bool = False,
-) -> vol.Schema:
+) -> probatio.Schema:
     """
     Build the manual schema, optionally pre-filled.
 
@@ -109,25 +111,25 @@ def _credentials_schema(
     device that is bound to a Tuya account broadcasts an obfuscated value in
     place of its product id, so nothing in the air says what it is.
     """
-    schema: dict[vol.Marker, selector.TextSelector | selector.SelectSelector] = {
-        vol.Required(
+    schema: dict[probatio.Marker, selector.TextSelector | selector.SelectSelector] = {
+        probatio.Required(
             CONF_DEVICE_ID,
-            default=defaults["device_id"] if defaults else vol.UNDEFINED,
+            default=defaults["device_id"] if defaults else probatio.UNDEFINED,
         ): selector.TextSelector(
             selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
         ),
-        vol.Required(CONF_LOCAL_KEY): selector.TextSelector(
+        probatio.Required(CONF_LOCAL_KEY): selector.TextSelector(
             selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD),
         ),
     }
     if ask_for_product:
-        schema[vol.Required(CONF_PRODUCT_ID)] = selector.SelectSelector(
+        schema[probatio.Required(CONF_PRODUCT_ID)] = selector.SelectSelector(
             selector.SelectSelectorConfig(
                 options=sorted(SUPPORTED_PRODUCTS),
                 translation_key="product",
             ),
         )
-    return vol.Schema(schema)
+    return probatio.Schema(schema)
 
 
 class TuyaBleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
@@ -202,9 +204,9 @@ class TuyaBleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema(
+            data_schema=probatio.Schema(
                 {
-                    vol.Required(CONF_ADDRESS): vol.In(
+                    probatio.Required(CONF_ADDRESS): probatio.In(
                         {
                             address: f"{info.name} ({address})"
                             for address, info in candidates.items()
