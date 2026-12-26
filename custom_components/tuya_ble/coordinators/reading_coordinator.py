@@ -100,6 +100,12 @@ class TuyaBleReadingCoordinator(ActiveBluetoothDataUpdateCoordinator["TuyaBleRea
         )
 
     @callback
+    def _async_stop(self) -> None:
+        """Stop listening, and let no read start again."""
+        super()._async_stop()
+        self._debounced_poll.async_shutdown()
+
+    @callback
     def _async_offer_last_advertisement(self, _now: datetime) -> None:
         """Handle the last advertisement again, while the sensor is within reach."""
         service_info = async_last_service_info(
@@ -145,6 +151,16 @@ class TuyaBleReadingCoordinator(ActiveBluetoothDataUpdateCoordinator["TuyaBleRea
             monotonic_time_coarse() - self._last_poll
         ):
             return self.data
+        # The entry owns the read: unloading it cancels the read and waits for the
+        # sensor, which accepts one connection at a time, to be released.
+        return await self.config_entry.async_create_background_task(
+            self.hass, self._async_read(service_info), "tuya_ble read"
+        )
+
+    async def _async_read(
+        self, service_info: BluetoothServiceInfoBleak
+    ) -> TuyaBleReading:
+        """Connect to the sensor and return the last reading with what it reports."""
         device = (
             async_ble_device_from_address(
                 self.hass, service_info.address, connectable=True
