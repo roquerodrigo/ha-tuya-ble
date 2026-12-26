@@ -82,8 +82,7 @@
             "no_devices_found": "No supported Tuya BLE device was found nearby.",
             "not_supported": "This device is not supported by the integration.",
             "reauth_successful": "Re-authentication was successful.",
-            "reconfigure_successful": "Reconfiguration was successful.",
-            "unique_id_mismatch": "The device does not match the one this entry was set up with."
+            "reconfigure_successful": "Reconfiguration was successful."
         }
     },
     "options": {
