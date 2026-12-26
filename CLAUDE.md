@@ -46,7 +46,7 @@ The repository always runs on the **latest stable** Home Assistant. Check PyPI a
 
 The protocol and the Tuya account live in the companion SDK [`tuya-ble-sdk`](https://github.com/roquerodrigo/tuya-ble-sdk), pinned with `==` in `manifest.json` and in the `dev` group (`tests/test_manifest.py` keeps the two equal). Dependabot only edits the second one; on its pull requests `.github/workflows/manifest-requirements.yml` carries the pin over to the manifest. A defect of the protocol is fixed there.
 
-- `async_read_data_points` runs one whole session: connect, handshake, one report, disconnect. It is bounded by a deadline of its own (60 s) and disconnects in a `finally`, on a cancellation too.
+- `async_read_data_points` runs one whole session: connect, handshake, one report, disconnect. It is bounded by a deadline of its own (60 s) and disconnects in a `finally`, for at most 5 s. A cancellation that lands during that disconnection interrupts it and leaves the link open, which is why the integration reads through `TuyaBleSession` (`api/session.py`). That class overrides a private method of the SDK: check it on every bump of the pin.
 - An empty report is an answer: the sensor acknowledges the request and stays quiet when it has nothing to say.
 - `CloudDevice` and `TuyaBleCredentials` print the local key in their `repr`. Never log them.
 
@@ -61,17 +61,18 @@ One config entry is one physical sensor, which runs on a battery, sleeps most of
 - **Advertisements alone are not enough.** Home Assistant drops one whose payload equals the previous one, and these sensors always broadcast the same, so the callback runs once. A timer (`POLL_CHECK_INTERVAL_SECONDS`) hands the last advertisement to the coordinator again. It also brings the entities back when the sensor returns through a weaker proxy, which Home Assistant does not announce.
 - **A read costs a connection.** A Bluetooth proxy has about three, shared by every device behind it, and a failed read holds one for up to a minute. So `poll_interval_seconds` doubles with every consecutive failure, up to an hour, and returns to `scan_interval` on the first success.
 - **A queued read checks the interval again.** Home Assistant runs the read through a `Debouncer` that asks `_needs_poll` only when it schedules a call. A check that happens during a read leaves a call queued, which then runs without asking.
-- **The entry owns the read.** Unloading it cancels the read, waits for the disconnection and shuts the debouncer down. Otherwise a reload opens a second connection, and the read left behind re-arms a timer and may ask for credentials.
+- **The entry owns the read.** Unloading it cancels the read, waits for the disconnection to end and shuts the debouncer down. The wait is bounded: when the disconnection takes more than 5 s, the SDK gives up and the link may still be open. Home Assistant itself does not wait for a disconnection that was already under way when it stops. Otherwise a reload opens a second connection, and the read left behind re-arms a timer and may ask for credentials.
 
 ### Availability and values
 
 - The entities are available while a proxy that can connect hears the sensor, whatever the result of the reads. A sensor in reach that cannot be read keeps its last values.
 - A report only has what the sensor wants to say, so `parse_reading` merges it over the last reading. `None` means never reported, or reported in a form that cannot be read. 0 is a value.
+- The reading also keeps every datapoint as it came, for the diagnostics: they are what a new product is added from. A value that holds the address, the uuid, the device id or the local key is redacted there.
 - The setup never waits for the sensor. The entities are unavailable until it is heard, and unknown until the first report.
 
 ### When the credentials are asked for again
 
-A sensor that rejects the pairing raises `TuyaBleApiClientAuthenticationError`, and reauthentication starts at once. A wrong local key usually does **not** raise it: the sensor ignores the first frame of the handshake, which that key protects (`TuyaBleApiClientHandshakeTimeoutError`). A busy sensor also drops frames, so it takes `SILENT_HANDSHAKES_BEFORE_REAUTH` in a row, with no successful read between them.
+A sensor that rejects the pairing raises `TuyaBleApiClientAuthenticationError`, and reauthentication starts at once. A wrong local key usually does **not** raise it: the sensor ignores the first frame of the handshake, which that key protects (`TuyaBleApiClientHandshakeTimeoutError`). A busy sensor also drops frames, so it takes `SILENT_HANDSHAKES_BEFORE_REAUTH` in a row. Any other outcome in between, a sensor out of reach included, restarts the count.
 
 ### Config flow
 

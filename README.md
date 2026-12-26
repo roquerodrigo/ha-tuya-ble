@@ -175,7 +175,9 @@ Tuya app. Choose **Use my Tuya account** to read the new key.
 menu, reproduce the problem, then download the diagnostics and attach both to
 an [issue](https://github.com/roquerodrigo/ha-tuya-ble/issues). The device id,
 the local key, the device uuid and the Bluetooth addresses are removed from the
-diagnostics.
+diagnostics. The debug log still contains the Bluetooth address of the sensor,
+written by the library and by Home Assistant itself, so replace it before
+attaching the log if you prefer to keep it private.
 
 ## Known limitations
 
