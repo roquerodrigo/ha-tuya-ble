@@ -67,5 +67,8 @@ def test_a_battery_state_out_of_the_list_is_unknown(position):
     assert parse_reading(reported(dp14=position), READING).battery_state is None
 
 
-def test_a_datapoint_nobody_reads_is_ignored():
-    assert parse_reading(reported(dp9=0), READING) == READING
+def test_every_datapoint_is_kept_as_it_came():
+    first = parse_reading(reported(dp3=42, dp9=0), NOTHING)
+    second = parse_reading(reported(dp3=b"\x01", dp200="new"), first)
+    assert second.data_points == reported(dp3=b"\x01", dp9=0, dp200="new")
+    assert "new" not in repr(second)
