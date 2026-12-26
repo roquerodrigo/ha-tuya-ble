@@ -190,6 +190,22 @@ async def test_three_silent_handshakes_in_a_row_ask_for_credentials(
     assert len(reauth_flows(hass)) == 1
 
 
+async def test_a_dismissed_form_returns_after_three_more_silent_handshakes(
+    hass, loaded_entry, advertise, pass_time, soil_sensor
+):
+    soil_sensor.local_key = "zzzzzzzzzzzzzzzz"
+    await advertise()
+    await pass_time(3600)
+    await pass_time(3600)
+    [flow] = reauth_flows(hass)
+    hass.config_entries.flow.async_abort(flow["flow_id"])
+    await pass_time(3600)
+    await pass_time(3600)
+    assert not reauth_flows(hass)
+    await pass_time(3600)
+    assert len(reauth_flows(hass)) == 1
+
+
 async def test_a_successful_read_forgets_the_silent_handshakes(
     hass, loaded_entry, advertise, pass_time, soil_sensor
 ):
