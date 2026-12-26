@@ -12,13 +12,14 @@ if TYPE_CHECKING:
     from habluetooth import BluetoothServiceInfoBleak
 
 PROXY_ADDRESS = "02:00:00:00:00:01"
+LISTENER_ADDRESS = "02:00:00:00:00:02"
 
 
 class BluetoothProxy(FakeScanner):
     """Proxy that keeps listing a sensor for as long as it is within reach."""
 
-    def __init__(self) -> None:
-        super().__init__(PROXY_ADDRESS, "proxy", connectable=True)
+    def __init__(self, address=PROXY_ADDRESS, *, connectable=True) -> None:
+        super().__init__(address, "proxy", connectable=connectable)
         self._within_reach = {}
 
     @property
