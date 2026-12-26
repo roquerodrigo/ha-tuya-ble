@@ -247,3 +247,18 @@ async def test_reconfigure_recovers_an_entry_that_failed_to_load(hass, config_en
     await _submit(hass, result, {**CREDENTIALS, "product_id": "gvygg3m8"})
     assert config_entry.data == CONFIG_DATA
     assert config_entry.state is ConfigEntryState.LOADED
+
+
+async def test_a_sensor_that_leaves_while_the_form_is_open_can_still_be_picked(
+    hass, advertise, clock, proxy
+):
+    await advertise()
+    form = await _start_user_flow(hass)
+    proxy.lose(ADDRESS)
+    await advertise(address="02:00:00:00:00:0A")
+    await clock.tick(300)
+    result = await _submit(hass, form, {"address": ADDRESS})
+    result = await _choose(hass, result, "manual")
+    result = await _submit(hass, result, CREDENTIALS)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == CONFIG_DATA
