@@ -1,0 +1,272 @@
+import pytest
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import CoreState
+
+from ..conftest import ADDRESS
+from ..soil_sensor import number
+
+CHECK_SECONDS = 30
+MOISTURE = "sensor.soil_sensor_soil_moisture"
+
+
+@pytest.fixture
+def moisture(hass):
+    return lambda: hass.states.get(MOISTURE).state
+
+
+@pytest.fixture
+def pass_time(clock, advertise):
+    """Let time pass with the sensor in reach, up to the next check for a read."""
+
+    async def pass_time(seconds):
+        clock.now += seconds
+        await advertise()
+        await clock.fire(CHECK_SECONDS)
+
+    return pass_time
+
+
+@pytest.fixture
+def start(hass, config_entry):
+    """Set the entry up with an interval between the reads."""
+
+    async def start(scan_interval):
+        hass.config_entries.async_update_entry(
+            config_entry, options={"scan_interval": scan_interval}
+        )
+        await hass.config_entries.async_setup(config_entry.entry_id)
+
+    return start
+
+
+def reauth_flows(hass):
+    return hass.config_entries.flow.async_progress_by_handler(
+        "tuya_ble", match_context={"source": SOURCE_REAUTH}
+    )
+
+
+async def test_the_first_advertisement_reads_the_sensor_once(
+    loaded_entry, advertise, soil_sensor, moisture
+):
+    await advertise()
+    assert moisture() == "42"
+    assert soil_sensor.connections == 1
+    assert soil_sensor.open_links == 0
+
+
+async def test_an_advertisement_during_the_startup_is_read_afterwards(
+    hass, loaded_entry, advertise, clock, soil_sensor
+):
+    hass.set_state(CoreState.starting)
+    await advertise()
+    assert soil_sensor.connections == 0
+    hass.set_state(CoreState.running)
+    await clock.fire(CHECK_SECONDS)
+    assert soil_sensor.connections == 1
+
+
+async def test_an_equal_advertisement_is_read_when_the_interval_ends(
+    start, advertise, pass_time, soil_sensor, moisture
+):
+    await start(60)
+    await advertise()
+    soil_sensor.report = {3: number(51)}
+    await pass_time(59)
+    assert (soil_sensor.connections, moisture()) == (1, "42")
+    await pass_time(1)
+    assert (soil_sensor.connections, moisture()) == (2, "51")
+
+
+async def test_the_interval_is_fifteen_minutes_by_default(
+    loaded_entry, advertise, pass_time, soil_sensor
+):
+    await advertise()
+    await pass_time(899)
+    assert soil_sensor.connections == 1
+    await pass_time(1)
+    assert soil_sensor.connections == 2
+
+
+async def test_a_read_that_is_due_waits_up_to_thirty_seconds(
+    loaded_entry, advertise, clock, soil_sensor
+):
+    await advertise()
+    clock.now += 900
+    await advertise()
+    await clock.fire(CHECK_SECONDS - 1)
+    assert soil_sensor.connections == 1
+    await clock.fire(CHECK_SECONDS)
+    assert soil_sensor.connections == 2
+
+
+async def test_a_sensor_that_stopped_advertising_is_not_read(
+    loaded_entry, advertise, clock, soil_sensor
+):
+    await advertise()
+    clock.now += 900
+    await clock.fire(CHECK_SECONDS)
+    assert soil_sensor.connections == 1
+
+
+@pytest.mark.parametrize(
+    "intervals",
+    [
+        (900, 1800, 3600, 3600, 3600),
+        (60, 120, 240, 480, 960, 1920, 3600, 3600),
+    ],
+)
+async def test_each_failure_in_a_row_doubles_the_interval_up_to_an_hour(
+    start, advertise, pass_time, soil_sensor, intervals
+):
+    await start(intervals[0])
+    soil_sensor.is_reachable = False
+    await advertise()
+    for failures, interval in enumerate(intervals[1:], start=1):
+        await pass_time(interval - 1)
+        assert soil_sensor.connections == failures
+        await pass_time(1)
+        assert soil_sensor.connections == failures + 1
+
+
+async def test_a_successful_read_restores_the_interval(
+    loaded_entry, advertise, pass_time, soil_sensor, moisture
+):
+    soil_sensor.is_reachable = False
+    await advertise()
+    await pass_time(1800)
+    soil_sensor.is_reachable = True
+    await pass_time(3600)
+    assert (soil_sensor.connections, moisture()) == (3, "42")
+    await pass_time(899)
+    assert soil_sensor.connections == 3
+    await pass_time(1)
+    assert soil_sensor.connections == 4
+
+
+async def test_a_read_queued_behind_another_does_not_connect(
+    hass, loaded_entry, advertise, clock, soil_sensor
+):
+    soil_sensor.may_connect.clear()
+    await advertise(wait_background_tasks=False)
+    clock.now += 60
+    await clock.fire(CHECK_SECONDS, wait_background_tasks=False)
+    soil_sensor.may_connect.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await clock.fire(CHECK_SECONDS)
+    assert soil_sensor.connections == 1
+
+
+async def test_a_failed_read_keeps_the_last_values(
+    loaded_entry, advertise, pass_time, soil_sensor, moisture
+):
+    await advertise()
+    soil_sensor.is_reachable = False
+    await pass_time(900)
+    assert (soil_sensor.connections, moisture()) == (2, "42")
+
+
+async def test_a_sensor_with_nothing_to_report_keeps_the_last_values(
+    loaded_entry, advertise, pass_time, soil_sensor, moisture
+):
+    await advertise()
+    soil_sensor.report = {}
+    await pass_time(900)
+    assert (soil_sensor.connections, moisture()) == (2, "42")
+
+
+async def test_three_silent_handshakes_in_a_row_ask_for_credentials(
+    hass, loaded_entry, advertise, pass_time, soil_sensor
+):
+    soil_sensor.local_key = "zzzzzzzzzzzzzzzz"
+    await advertise()
+    await pass_time(1800)
+    assert soil_sensor.connections == 2
+    assert not reauth_flows(hass)
+    await pass_time(3600)
+    assert soil_sensor.connections == 3
+    assert len(reauth_flows(hass)) == 1
+
+
+async def test_a_successful_read_forgets_the_silent_handshakes(
+    hass, loaded_entry, advertise, pass_time, soil_sensor
+):
+    good_key = soil_sensor.local_key
+    soil_sensor.local_key = "zzzzzzzzzzzzzzzz"
+    await advertise()
+    await pass_time(1800)
+    soil_sensor.local_key = good_key
+    await pass_time(3600)
+    soil_sensor.local_key = "zzzzzzzzzzzzzzzz"
+    await pass_time(900)
+    await pass_time(1800)
+    assert soil_sensor.connections == 5
+    assert not reauth_flows(hass)
+
+
+async def test_a_sensor_out_of_reach_never_asks_for_credentials(
+    hass, loaded_entry, advertise, pass_time, soil_sensor
+):
+    soil_sensor.is_reachable = False
+    await advertise()
+    for _ in range(5):
+        await pass_time(3600)
+    assert soil_sensor.connections == 6
+    assert not reauth_flows(hass)
+
+
+async def test_a_rejected_pairing_asks_for_credentials_at_once(
+    hass, loaded_entry, advertise, pass_time, soil_sensor
+):
+    soil_sensor.accepts_pairing = False
+    await advertise()
+    assert len(reauth_flows(hass)) == 1
+    await pass_time(1799)
+    assert soil_sensor.connections == 1
+
+
+async def test_a_sensor_out_of_reach_at_startup_does_not_hold_the_setup(
+    loaded_entry, advertise, clock, soil_sensor, moisture
+):
+    assert loaded_entry.state is ConfigEntryState.LOADED
+    assert moisture() == STATE_UNAVAILABLE
+    for _ in range(3):
+        await clock.tick(3600)
+    assert soil_sensor.connections == 0
+    await advertise()
+    assert moisture() == "42"
+
+
+@pytest.mark.usefixtures("loaded_entry")
+async def test_availability_follows_the_advertisements(
+    advertise, clock, proxy, soil_sensor, moisture
+):
+    soil_sensor.is_reachable = False
+    await advertise()
+    assert moisture() == STATE_UNKNOWN
+    await clock.tick(300)
+    assert moisture() == STATE_UNKNOWN
+    proxy.lose(ADDRESS)
+    await clock.tick(300)
+    assert moisture() == STATE_UNAVAILABLE
+    await advertise()
+    assert moisture() == STATE_UNKNOWN
+
+
+async def test_a_sensor_that_returns_shows_the_last_values(
+    loaded_entry, advertise, clock, proxy, moisture
+):
+    await advertise()
+    proxy.lose(ADDRESS)
+    await clock.tick(300)
+    assert moisture() == STATE_UNAVAILABLE
+    await advertise()
+    assert moisture() == "42"
+
+
+async def test_an_advertisement_no_proxy_can_connect_to_does_not_count(
+    loaded_entry, advertise, soil_sensor, moisture
+):
+    await advertise(connectable=False)
+    assert moisture() == STATE_UNAVAILABLE
+    assert soil_sensor.connections == 0

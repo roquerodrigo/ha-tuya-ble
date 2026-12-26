@@ -1,44 +1,30 @@
 """Config flow for tuya_ble."""
 
-from __future__ import annotations
-
-from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, cast
 
 import probatio
-from homeassistant import config_entries
 from homeassistant.components.bluetooth import async_discovered_service_info
-from homeassistant.const import (
-    CONF_ADDRESS,
-    CONF_DEVICE_ID,
-    CONF_EMAIL,
-    CONF_PASSWORD,
-    CONF_REGION,
-)
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.const import CONF_ADDRESS, CONF_DEVICE_ID
 from homeassistant.core import callback
-from homeassistant.helpers import selector
 from homeassistant.helpers.device_registry import format_mac
-from tuya_ble_sdk import (
-    DEFAULT_REGION,
-    REGIONS,
-    TuyaBleAuthenticationError,
-    TuyaBleCloudError,
-    TuyaBleConnectionError,
-    TuyaBleError,
-    parse_advertisement,
-)
 
-from .account import TuyaBleAccount
-from .const import (
-    CONF_COUNTRY_CODE,
-    CONF_LOCAL_KEY,
-    CONF_PRODUCT_ID,
-    CONF_UUID,
-    DOMAIN,
-    LOGGER,
-    MIN_LOCAL_KEY_LENGTH,
+from .api import (
+    TuyaBleAccount,
+    TuyaBleApiClientAuthenticationError,
+    TuyaBleApiClientCommunicationError,
+    TuyaBleApiClientError,
+    TuyaBleApiClientResponseError,
+    parse_discovery,
 )
-from .options_flow import TuyaBleOptionsFlow
-from .products import SUPPORTED_PRODUCTS, product_for
+from .const import CONF_LOCAL_KEY, CONF_PRODUCT_ID, DOMAIN, LOGGER
+from .flows import (
+    TuyaBleOptionsFlow,
+    build_account_schema,
+    build_credentials_schema,
+)
+from .models import TuyaBleConfigData, TuyaBleDiscovery
+from .products import SUPPORTED_PRODUCTS, get_product
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -46,116 +32,38 @@ if TYPE_CHECKING:
     from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
     from tuya_ble_sdk import CloudDevice
 
-    from .data import (
+    from .models import (
         TuyaBleAccountCredentials,
-        TuyaBleConfigData,
         TuyaBleConfigEntry,
-    )
-    from .products import TuyaBleProduct
-
-_PAIRING_METHODS = ["account", "manual"]
-
-
-class TuyaBleCredentialsInput(TypedDict):
-    """What the manual form collects: the credentials, and sometimes the product."""
-
-    device_id: str
-    local_key: str
-    product_id: NotRequired[str]
-
-
-def _account_schema(
-    defaults: TuyaBleAccountCredentials | None = None,
-) -> probatio.Schema:
-    """Build the account form, keeping what the user already typed."""
-    return probatio.Schema(
-        {
-            probatio.Required(
-                CONF_EMAIL,
-                default=defaults["email"] if defaults else probatio.UNDEFINED,
-            ): selector.TextSelector(
-                selector.TextSelectorConfig(type=selector.TextSelectorType.EMAIL),
-            ),
-            probatio.Required(CONF_PASSWORD): selector.TextSelector(
-                selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD),
-            ),
-            probatio.Required(
-                CONF_COUNTRY_CODE,
-                default=defaults["country_code"] if defaults else probatio.UNDEFINED,
-            ): selector.TextSelector(
-                selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
-            ),
-            probatio.Required(
-                CONF_REGION,
-                default=defaults["region"] if defaults else DEFAULT_REGION,
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=list(REGIONS),
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                    translation_key="region",
-                ),
-            ),
-        },
+        TuyaBleCredentialsInput,
+        TuyaBleProduct,
     )
 
-
-def _credentials_schema(
-    defaults: TuyaBleCredentialsInput | None = None,
-    *,
-    ask_for_product: bool = False,
-) -> probatio.Schema:
-    """
-    Build the manual schema, optionally pre-filled.
-
-    The product is only asked for when the advertisement did not name it: a
-    device that is bound to a Tuya account broadcasts an obfuscated value in
-    place of its product id, so nothing in the air says what it is.
-    """
-    schema: dict[probatio.Marker, selector.TextSelector | selector.SelectSelector] = {
-        probatio.Required(
-            CONF_DEVICE_ID,
-            default=defaults["device_id"] if defaults else probatio.UNDEFINED,
-        ): selector.TextSelector(
-            selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
-        ),
-        probatio.Required(CONF_LOCAL_KEY): selector.TextSelector(
-            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD),
-        ),
-    }
-    if ask_for_product:
-        schema[probatio.Required(CONF_PRODUCT_ID)] = selector.SelectSelector(
-            selector.SelectSelectorConfig(
-                options=sorted(SUPPORTED_PRODUCTS),
-                translation_key="product",
-            ),
-        )
-    return probatio.Schema(schema)
+PAIRING_METHODS = ["account", "manual"]
+# The protocol builds its keys from the first six characters of the local key.
+MIN_LOCAL_KEY_LENGTH = 6
 
 
-class TuyaBleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
+class TuyaBleFlowHandler(ConfigFlow, domain=DOMAIN):
     """
     Config flow for Tuya BLE.
 
-    The credentials reach the entry one of two ways: read from the Tuya
-    account the device is bound to, or typed in. Either way they are not tried
-    against the device while the flow is open — these sensors sleep between
-    advertisements, so a connection attempt would time out far more often than
-    it would catch a typo. A wrong local key surfaces on the first poll
-    instead, as a reauth prompt.
+    The credentials are not tried while the flow is open: the sensor sleeps between
+    advertisements, so an attempt would time out more often than find a typo. A wrong
+    local key ends in reauthentication after the first reads.
     """
 
     VERSION = 1
 
-    _address: str
-    _product: TuyaBleProduct | None
-    _uuid: str
+    _discovery: TuyaBleDiscovery
+    _entry: TuyaBleConfigEntry | None = None
     _name: str
-    _entry: config_entries.ConfigEntry | None = None
+    _product: TuyaBleProduct | None
 
     @staticmethod
     @callback
     def async_get_options_flow(
-        config_entry: TuyaBleConfigEntry,  # noqa: ARG004
+        config_entry: TuyaBleConfigEntry,  # noqa: ARG004 -- part of the signature Home Assistant calls
     ) -> TuyaBleOptionsFlow:
         """Return the options flow handler."""
         return TuyaBleOptionsFlow()
@@ -163,53 +71,48 @@ class TuyaBleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_bluetooth(
         self,
         discovery_info: BluetoothServiceInfoBleak,
-    ) -> config_entries.ConfigFlowResult:
-        """Handle a device discovered by the Bluetooth integration."""
+    ) -> ConfigFlowResult:
+        """Handle a sensor discovered by the Bluetooth integration."""
         await self.async_set_unique_id(format_mac(discovery_info.address))
         self._abort_if_unique_id_configured()
-        if not self._adopt(discovery_info):
+        discovery = parse_discovery(discovery_info)
+        if discovery is None:
             return self.async_abort(reason="not_supported")
+        self._adopt_discovery(discovery)
         self.context["title_placeholders"] = {"name": self._name}
         return await self.async_step_bluetooth_confirm()
 
     async def async_step_bluetooth_confirm(
         self,
-        user_input: TuyaBleCredentialsInput | None = None,  # noqa: ARG002
-    ) -> config_entries.ConfigFlowResult:
-        """Ask where the credentials that pair this device should come from."""
-        return self.async_show_menu(
-            step_id="bluetooth_confirm",
-            menu_options=_PAIRING_METHODS,
-            description_placeholders={"name": self._name},
-        )
+        user_input: Mapping[str, str] | None = None,  # noqa: ARG002 -- part of the signature Home Assistant calls
+    ) -> ConfigFlowResult:
+        """Ask where the credentials of the sensor come from."""
+        return self._show_pairing_menu("bluetooth_confirm")
 
     async def async_step_user(
         self,
         user_input: Mapping[str, str] | None = None,
-    ) -> config_entries.ConfigFlowResult:
-        """Let the user pick one of the supported devices seen nearby."""
-        candidates = self._candidates()
-        if not candidates:
+    ) -> ConfigFlowResult:
+        """Let the user pick one of the sensors seen nearby."""
+        nearby = self._discover_nearby()
+        if not nearby:
             return self.async_abort(reason="no_devices_found")
-
         if user_input is not None:
-            discovery_info = candidates[user_input[CONF_ADDRESS]]
+            discovery = nearby[user_input[CONF_ADDRESS]]
             await self.async_set_unique_id(
-                format_mac(discovery_info.address), raise_on_progress=False
+                format_mac(discovery.address), raise_on_progress=False
             )
             self._abort_if_unique_id_configured()
-            if not self._adopt(discovery_info):
-                return self.async_abort(reason="not_supported")
+            self._adopt_discovery(discovery)
             return await self.async_step_bluetooth_confirm()
-
         return self.async_show_form(
             step_id="user",
             data_schema=probatio.Schema(
                 {
                     probatio.Required(CONF_ADDRESS): probatio.In(
                         {
-                            address: f"{info.name} ({address})"
-                            for address, info in candidates.items()
+                            address: f"{discovery.name} ({address})"
+                            for address, discovery in nearby.items()
                         }
                     )
                 }
@@ -219,24 +122,21 @@ class TuyaBleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_account(
         self,
         user_input: TuyaBleAccountCredentials | None = None,
-    ) -> config_entries.ConfigFlowResult:
-        """Read the credentials of this device off the Tuya account."""
+    ) -> ConfigFlowResult:
+        """Read the credentials of the sensor from the Tuya account."""
         errors: dict[str, str] = {}
-
         if user_input is not None:
-            device, errors = await self._async_lookup(user_input)
+            device, errors = await self._async_find_device(user_input)
             if device is not None:
-                product = self._product or product_for(device.product_id)
-                if product is None:
-                    errors = {"base": "unsupported_product"}
-                else:
+                product = self._product or get_product(device.product_id)
+                if product is not None:
                     return self._async_store(
                         product, device.device_id, device.local_key
                     )
-
+                errors = {"base": "unsupported_product"}
         return self.async_show_form(
             step_id="account",
-            data_schema=_account_schema(user_input),
+            data_schema=build_account_schema(user_input),
             description_placeholders={"name": self._name},
             errors=errors,
         )
@@ -244,26 +144,25 @@ class TuyaBleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_manual(
         self,
         user_input: TuyaBleCredentialsInput | None = None,
-    ) -> config_entries.ConfigFlowResult:
-        """Take the credentials of this device as the user copied them."""
+    ) -> ConfigFlowResult:
+        """Take the credentials of the sensor as the user copied them."""
         errors: dict[str, str] = {}
-        ask_for_product = self._product is None
-
+        default_device_id: str | None = None
         if user_input is not None:
             errors = _validate(user_input)
             if not errors:
-                product = self._product or SUPPORTED_PRODUCTS[user_input["product_id"]]
                 return self._async_store(
-                    product,
+                    self._product or SUPPORTED_PRODUCTS[user_input["product_id"]],
                     user_input["device_id"].strip(),
                     user_input["local_key"].strip(),
                 )
-
+            default_device_id = user_input["device_id"]
+        elif self._entry is not None:
+            default_device_id = cast("TuyaBleConfigData", self._entry.data)["device_id"]
         return self.async_show_form(
             step_id="manual",
-            data_schema=_credentials_schema(
-                user_input or self._known_credentials(),
-                ask_for_product=ask_for_product,
+            data_schema=build_credentials_schema(
+                default_device_id, ask_for_product=self._product is None
             ),
             description_placeholders={"name": self._name},
             errors=errors,
@@ -271,53 +170,90 @@ class TuyaBleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reauth(
         self,
-        entry_data: Mapping[str, str],  # noqa: ARG002
-    ) -> config_entries.ConfigFlowResult:
-        """Trigger reauth when the device rejects the stored local key."""
+        entry_data: Mapping[str, str],  # noqa: ARG002 -- part of the signature Home Assistant calls
+    ) -> ConfigFlowResult:
+        """Start reauthentication after the sensor refused the local key."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
         self,
-        user_input: TuyaBleCredentialsInput | None = None,  # noqa: ARG002
-    ) -> config_entries.ConfigFlowResult:
-        """Ask where the fresh credentials should come from."""
+        user_input: Mapping[str, str] | None = None,  # noqa: ARG002 -- part of the signature Home Assistant calls
+    ) -> ConfigFlowResult:
+        """Ask where the new credentials come from."""
         self._adopt_entry(self._get_reauth_entry())
-        return self.async_show_menu(
-            step_id="reauth_confirm",
-            menu_options=_PAIRING_METHODS,
-            description_placeholders={"name": self._name},
-        )
+        return self._show_pairing_menu("reauth_confirm")
 
     async def async_step_reconfigure(
         self,
-        user_input: TuyaBleCredentialsInput | None = None,  # noqa: ARG002
-    ) -> config_entries.ConfigFlowResult:
-        """Ask where the credentials of an existing entry should come from."""
+        user_input: Mapping[str, str] | None = None,  # noqa: ARG002 -- part of the signature Home Assistant calls
+    ) -> ConfigFlowResult:
+        """Ask where the credentials of an existing entry come from."""
         self._adopt_entry(self._get_reconfigure_entry())
+        return self._show_pairing_menu("reconfigure")
+
+    def _show_pairing_menu(self, step_id: str) -> ConfigFlowResult:
+        """Offer the two ways to provide the credentials."""
         return self.async_show_menu(
-            step_id="reconfigure",
-            menu_options=_PAIRING_METHODS,
+            step_id=step_id,
+            menu_options=PAIRING_METHODS,
             description_placeholders={"name": self._name},
         )
 
-    async def _async_lookup(
+    def _adopt_discovery(self, discovery: TuyaBleDiscovery) -> None:
+        """Set up the flow for a sensor seen over Bluetooth."""
+        self._discovery = discovery
+        self._product = get_product(discovery.product_id)
+        self._name = (
+            _entry_title(discovery, self._product)
+            if self._product
+            else discovery.address
+        )
+
+    def _adopt_entry(self, entry: TuyaBleConfigEntry) -> None:
+        """Set up the flow for the sensor of an existing entry."""
+        config = cast("TuyaBleConfigData", entry.data)
+        self._entry = entry
+        self._discovery = TuyaBleDiscovery(
+            address=config["address"],
+            name=entry.title,
+            uuid=config["uuid"],
+            product_id=config["product_id"],
+        )
+        self._product = get_product(config["product_id"])
+        self._name = entry.title
+
+    def _discover_nearby(self) -> dict[str, TuyaBleDiscovery]:
+        """Return the sensors seen nearby that have no entry, by address."""
+        configured = self._async_current_ids()
+        return {
+            service_info.address: discovery
+            for service_info in async_discovered_service_info(
+                self.hass, connectable=True
+            )
+            if format_mac(service_info.address) not in configured
+            and (discovery := parse_discovery(service_info)) is not None
+        }
+
+    async def _async_find_device(
         self, credentials: TuyaBleAccountCredentials
     ) -> tuple[CloudDevice | None, dict[str, str]]:
-        """Ask the account about this device, translating what can go wrong."""
+        """Look the sensor up in the account, and return the form errors too."""
         account = TuyaBleAccount(self.hass, credentials)
         try:
-            device = await account.async_device_at(self._uuid, self._address)
-        except TuyaBleAuthenticationError as exception:
-            LOGGER.warning("The Tuya account rejected the credentials: %s", exception)
+            device = await account.async_find_device(
+                self._discovery.uuid, self._discovery.address
+            )
+        except TuyaBleApiClientAuthenticationError as exception:
+            LOGGER.debug("Credentials rejected: %s", exception)
             return None, {"base": "invalid_auth"}
-        except TuyaBleConnectionError as exception:
-            LOGGER.error("Failed to reach the Tuya account: %s", exception)
+        except TuyaBleApiClientCommunicationError as exception:
+            LOGGER.debug("Account unreachable: %s", exception)
             return None, {"base": "cannot_connect"}
-        except TuyaBleCloudError as exception:
-            LOGGER.warning("The Tuya account refused the lookup: %s", exception)
+        except TuyaBleApiClientResponseError as exception:
+            LOGGER.debug("Account refused the request: %s", exception)
             return None, {"base": "account_busy"}
-        except TuyaBleError:
-            LOGGER.exception("Failed to read the Tuya account")
+        except TuyaBleApiClientError:
+            LOGGER.exception("Failed to read the account")
             return None, {"base": "unknown"}
         if device is None:
             return None, {"base": "device_not_in_account"}
@@ -325,12 +261,12 @@ class TuyaBleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
     def _async_store(
         self, product: TuyaBleProduct, device_id: str, local_key: str
-    ) -> config_entries.ConfigFlowResult:
+    ) -> ConfigFlowResult:
         """
-        Create the entry, or update the one this flow was started for.
+        Create the entry, or update the one the flow was started for.
 
-        The product is written too: it is what the user has just chosen when the
-        entry holds one that is not supported.
+        The product is updated too, since the user has just chosen it when the entry
+        holds one that is not supported.
         """
         if self._entry is not None:
             return self.async_update_reload_and_abort(
@@ -341,107 +277,25 @@ class TuyaBleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     CONF_LOCAL_KEY: local_key,
                 },
             )
-
         return self.async_create_entry(
-            title=_entry_title(product, self._address),
-            data=cast(
-                "TuyaBleConfigData",
-                {
-                    CONF_ADDRESS: self._address,
-                    CONF_PRODUCT_ID: product.product_id,
-                    CONF_UUID: self._uuid,
-                    CONF_DEVICE_ID: device_id,
-                    CONF_LOCAL_KEY: local_key,
-                },
+            title=_entry_title(self._discovery, product),
+            data=TuyaBleConfigData(
+                address=self._discovery.address,
+                product_id=product.product_id,
+                uuid=self._discovery.uuid,
+                device_id=device_id,
+                local_key=local_key,
             ),
         )
 
-    def _known_credentials(self) -> TuyaBleCredentialsInput | None:
-        """Pre-fill the manual form with the device id an entry already has."""
-        if self._entry is None:
-            return None
-        existing = cast("TuyaBleConfigData", self._entry.data)
-        return TuyaBleCredentialsInput(device_id=existing["device_id"], local_key="")
 
-    def _adopt(self, discovery_info: BluetoothServiceInfoBleak) -> bool:
-        """
-        Read the advertisement and keep what it discloses.
-
-        Only the uuid is mandatory — it is what the pairing handshake needs and
-        what ties the device to its record on the Tuya account. The product is
-        optional: a bound device does not broadcast a readable product id, and
-        it is read from the account or asked for instead.
-        """
-        try:
-            advertisement = parse_advertisement(
-                discovery_info.service_data, discovery_info.manufacturer_data
-            )
-        except TuyaBleError as exception:
-            LOGGER.debug("Failed to read the advertisement: %s", exception)
-            return False
-        if advertisement.uuid is None:
-            return False
-        self._address = discovery_info.address
-        self._product = product_for(advertisement.product_id)
-        self._uuid = advertisement.uuid
-        self._name = (
-            _entry_title(self._product, self._address)
-            if self._product
-            else discovery_info.address
-        )
-        return True
-
-    def _adopt_entry(self, entry: config_entries.ConfigEntry) -> None:
-        """Describe the device from the entry being re-authenticated or edited."""
-        existing = cast("TuyaBleConfigData", entry.data)
-        self._entry = entry
-        self._address = existing["address"]
-        self._product = product_for(existing["product_id"])
-        self._uuid = existing["uuid"]
-        self._name = entry.title
-
-    def _candidates(self) -> dict[str, BluetoothServiceInfoBleak]:
-        """Return the supported devices seen nearby that are not set up yet."""
-        configured = self._async_current_ids()
-        return {
-            discovery_info.address: discovery_info
-            for discovery_info in async_discovered_service_info(
-                self.hass, connectable=True
-            )
-            if format_mac(discovery_info.address) not in configured
-            and _is_supported(discovery_info)
-        }
-
-
-def _entry_title(product: TuyaBleProduct, address: str) -> str:
-    """
-    Name the entry so two of the same product stay tellable apart.
-
-    One entry is one physical device, and the model alone repeats across every
-    unit of it, so the address — the only thing that differs — is part of the
-    title.
-    """
-    return f"{product.model} {address.replace(':', '')[-6:]}"
-
-
-def _is_supported(discovery_info: BluetoothServiceInfoBleak) -> bool:
-    """Report whether this advertisement identifies a device we can pair with."""
-    try:
-        advertisement = parse_advertisement(
-            discovery_info.service_data, discovery_info.manufacturer_data
-        )
-    except TuyaBleError:
-        return False
-    return advertisement.uuid is not None
+def _entry_title(discovery: TuyaBleDiscovery, product: TuyaBleProduct) -> str:
+    """Return the model and the end of the address, which tells two sensors apart."""
+    return f"{product.model} {discovery.address.replace(':', '')[-6:]}"
 
 
 def _validate(user_input: TuyaBleCredentialsInput) -> dict[str, str]:
-    """
-    Reject credentials that cannot possibly work, before anything is stored.
-
-    Only the shape is checked here; whether the device accepts them is decided
-    on the first poll, when it is awake.
-    """
+    """Return the form errors of credentials that cannot work, empty otherwise."""
     errors: dict[str, str] = {}
     if not user_input["device_id"].strip():
         errors[CONF_DEVICE_ID] = "invalid_device_id"

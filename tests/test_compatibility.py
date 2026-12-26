@@ -11,14 +11,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
-from .conftest import (
-    ADDRESS,
-    DEVICE_ID,
-    LOCAL_KEY,
-    PRODUCT_ID,
-    UUID,
-    inject_advertisement,
-)
+from .conftest import ADDRESS, DEVICE_ID, LOCAL_KEY, PRODUCT_ID, UUID
 
 DATA = {
     "address": ADDRESS,
@@ -36,7 +29,7 @@ ENTITIES = {
 
 
 @pytest.fixture
-async def existing_entry(hass, mock_client, enable_custom_integrations):
+async def existing_entry(hass, proxy, soil_sensor):
     """Return an entry of a previous version, with an entity the user renamed."""
     entry = MockConfigEntry(
         domain="tuya_ble",
@@ -57,6 +50,13 @@ async def existing_entry(hass, mock_client, enable_custom_integrations):
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry
+
+
+@pytest.fixture
+async def read_entry(existing_entry, advertise):
+    """Return that entry after the first reading of the sensor."""
+    await advertise()
+    return existing_entry
 
 
 async def test_the_entry_still_loads(existing_entry):
@@ -137,9 +137,7 @@ async def test_the_device_keeps_its_identity(hass, existing_entry):
         ),
     ],
 )
-async def test_state_and_attributes(hass, existing_entry, entity_id, value, attributes):
-    inject_advertisement(hass)
-    await hass.async_block_till_done()
+async def test_state_and_attributes(hass, read_entry, entity_id, value, attributes):
     state = hass.states.get(entity_id)
     assert state.state == value
     assert {name: state.attributes.get(name) for name in attributes} == attributes
