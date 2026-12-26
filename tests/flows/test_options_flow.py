@@ -1,5 +1,6 @@
+import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
 
 async def test_the_form_starts_with_the_default(hass, loaded_entry):
@@ -28,3 +29,15 @@ async def test_a_new_interval_reloads_the_entry_once(hass, loaded_entry, setups)
     assert loaded_entry.state is ConfigEntryState.LOADED
     assert loaded_entry.runtime_data.coordinator.poll_interval_seconds == 60
     assert setups.await_count == 1
+
+
+async def test_the_shortest_interval_is_one_minute(hass, loaded_entry):
+    flow = await hass.config_entries.options.async_init(loaded_entry.entry_id)
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            flow["flow_id"], {"scan_interval": 59}
+        )
+    await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"scan_interval": 60}
+    )
+    assert loaded_entry.options == {"scan_interval": 60}
