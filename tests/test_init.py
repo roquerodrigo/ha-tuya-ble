@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import pytest
 from homeassistant.config_entries import ConfigEntryState
 
 from custom_components.tuya_ble.const import DOMAIN
@@ -24,7 +23,7 @@ async def test_the_entry_unloads(hass, setup_integration):
 async def test_an_unknown_product_refuses_to_set_up(
     hass, mock_client, enable_custom_integrations
 ):
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -44,14 +43,32 @@ async def test_an_unknown_product_refuses_to_set_up(
     assert entry.state is ConfigEntryState.SETUP_ERROR
 
 
-@pytest.mark.usefixtures("setup_integration")
-async def test_the_device_is_registered_by_its_bluetooth_connection(hass):
+async def test_an_advertisement_of_a_configured_sensor_reads_it_once(
+    hass, setup_integration, mock_client
+):
+    """Home Assistant writes the discovery it made to the entry, without a reload."""
+    from .conftest import inject_advertisement
+
+    coordinator = setup_integration.runtime_data.coordinator
+    inject_advertisement(hass)
+    await hass.async_block_till_done()
+
+    assert setup_integration.discovery_keys
+    assert setup_integration.runtime_data.coordinator is coordinator
+    assert mock_client.async_read_data_points.await_count == 1
+
+
+async def test_the_device_is_registered_by_its_bluetooth_connection(
+    hass, setup_integration
+):
     from homeassistant.helpers import device_registry as dr
 
     from .conftest import ADDRESS
 
     registry = dr.async_get(hass)
-    device = registry.async_get_device(connections={(dr.CONNECTION_BLUETOOTH, ADDRESS)})
+    device = registry.async_get_device_by_connection(
+        (dr.CONNECTION_BLUETOOTH, ADDRESS), setup_integration.entry_id
+    )
 
     assert device is not None
     assert device.manufacturer == "Tuya"
@@ -71,7 +88,7 @@ async def test_the_clock_drives_a_reading(hass, setup_integration, mock_client):
     from unittest.mock import patch
 
     from homeassistant.util import dt as dt_util
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    from pytest_homeassistant.common import async_fire_time_changed
 
     from custom_components.tuya_ble.const import POLL_CHECK_INTERVAL_SECONDS
 
@@ -105,7 +122,7 @@ async def test_the_clock_stops_driving_readings_after_unload(
     from unittest.mock import patch
 
     from homeassistant.util import dt as dt_util
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    from pytest_homeassistant.common import async_fire_time_changed
 
     from custom_components.tuya_ble.const import POLL_CHECK_INTERVAL_SECONDS
 

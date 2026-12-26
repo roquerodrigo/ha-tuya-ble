@@ -20,8 +20,6 @@ import custom_components.tuya_ble.sensor  # noqa: F401
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-pytest_plugins = "pytest_homeassistant_custom_component"
-
 ADDRESS = "AA:BB:CC:DD:EE:FF"
 PRODUCT_ID = "gvygg3m8"
 UUID = "0123456789abcdef"
@@ -41,11 +39,8 @@ def expected_lingering_timers() -> bool:
 
 
 @pytest.fixture
-def enable_custom_integrations(hass, enable_bluetooth) -> None:
-    """Clear the custom-component cache and bring the bluetooth stack up."""
-    from homeassistant.loader import DATA_CUSTOM_COMPONENTS
-
-    hass.data.pop(DATA_CUSTOM_COMPONENTS, None)
+def enable_custom_integrations(enable_bluetooth) -> None:
+    """Bring the bluetooth stack up."""
 
 
 def encrypted_uuid_for(product_record: bytes, uuid: str = UUID) -> bytes:
@@ -143,7 +138,7 @@ def mock_client() -> Generator[MagicMock]:
 @pytest.fixture
 def config_entry():
     """A config entry describing the soil sensor."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     from custom_components.tuya_ble.const import DOMAIN
 

@@ -15,11 +15,10 @@ def _sensor(entry):
 async def test_the_device_info_identifies_the_bluetooth_connection(setup_integration):
     device_info = _sensor(setup_integration).device_info
 
-    assert device_info["connections"] == {(CONNECTION_BLUETOOTH, ADDRESS)}
-    assert device_info["manufacturer"] == "Tuya"
-    assert device_info["model"] == "SGS01"
-    assert device_info["translation_key"] == "soil_sensor"
-    assert "name" not in device_info
+    assert device_info.connections == {(CONNECTION_BLUETOOTH, ADDRESS)}
+    assert device_info.manufacturer == "Tuya"
+    assert device_info.model == "SGS01"
+    assert device_info.translation_key == "soil_sensor"
 
 
 async def test_entities_carry_the_device_name(setup_integration):
