@@ -327,24 +327,17 @@ class TuyaBleFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         """
         Create the entry, or update the one this flow was started for.
 
-        An existing entry is left to the update listener to reload.
-        ``async_update_reload_and_abort`` would schedule a second reload on top
-        of the listener's, which Home Assistant reports as misuse and stops
-        supporting in 2026.12.
+        The product is written too: it is what the user has just chosen when the
+        entry holds one that is not supported.
         """
         if self._entry is not None:
-            self.hass.config_entries.async_update_entry(
+            return self.async_update_reload_and_abort(
                 self._entry,
-                data={
-                    **self._entry.data,
+                data_updates={
+                    CONF_PRODUCT_ID: product.product_id,
                     CONF_DEVICE_ID: device_id,
                     CONF_LOCAL_KEY: local_key,
                 },
-            )
-            return self.async_abort(
-                reason="reauth_successful"
-                if self.source == config_entries.SOURCE_REAUTH
-                else "reconfigure_successful"
             )
 
         return self.async_create_entry(
