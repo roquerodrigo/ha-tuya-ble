@@ -229,6 +229,22 @@ async def test_a_successful_read_forgets_the_silent_handshakes(
     assert not reauth_flows(hass)
 
 
+async def test_another_failure_in_between_restarts_the_count(
+    hass, loaded_entry, advertise, pass_time, soil_sensor
+):
+    soil_sensor.local_key = "zzzzzzzzzzzzzzzz"
+    await advertise()
+    await pass_time(3600)
+    soil_sensor.is_reachable = False
+    await pass_time(3600)
+    soil_sensor.is_reachable = True
+    await pass_time(3600)
+    await pass_time(3600)
+    assert not reauth_flows(hass)
+    await pass_time(3600)
+    assert len(reauth_flows(hass)) == 1
+
+
 async def test_a_sensor_out_of_reach_never_asks_for_credentials(
     hass, loaded_entry, advertise, pass_time, soil_sensor
 ):
