@@ -405,11 +405,25 @@ async def test_reloading_during_the_disconnection_never_opens_a_second_link(
 
 
 async def test_a_disconnection_that_hangs_does_not_hold_the_unload(
-    hass, mid_disconnect
+    hass, mid_read, soil_sensor
 ):
-    """The SDK stops waiting after its own five seconds."""
-    assert await hass.config_entries.async_unload(mid_disconnect.entry_id)
-    assert mid_disconnect.state is ConfigEntryState.NOT_LOADED
+    """Home Assistant waits ten seconds. The slowest case uses the real times."""
+    soil_sensor.may_disconnect.clear()
+    started = hass.loop.time()
+    assert await hass.config_entries.async_unload(mid_read.entry_id)
+    assert mid_read.state is ConfigEntryState.NOT_LOADED
+    assert hass.loop.time() - started < 8
+
+
+async def test_unloading_while_the_report_is_awaited_releases_the_sensor(
+    hass, loaded_entry, advertise, soil_sensor
+):
+    soil_sensor.report = {}
+    with patch("tuya_ble_sdk.client.FIRST_REPORT_TIMEOUT", 60):
+        await advertise(wait_background_tasks=False)
+        await soil_sensor.asked_for_report.wait()
+        assert await hass.config_entries.async_unload(loaded_entry.entry_id)
+    assert (soil_sensor.connections, soil_sensor.open_links) == (1, 0)
 
 
 async def test_stopping_home_assistant_during_a_read_releases_the_sensor(
