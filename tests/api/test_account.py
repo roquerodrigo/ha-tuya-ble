@@ -1,6 +1,8 @@
+from contextlib import suppress
 from dataclasses import replace
 
 import pytest
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from tuya_ble_sdk import (
     TuyaBleAuthenticationError,
     TuyaBleCloudError,
@@ -70,3 +72,26 @@ async def test_each_error_of_the_library_has_its_own(find, list_devices, raised,
     with pytest.raises(TuyaBleApiClientError) as wrapped:
         await find()
     assert type(wrapped.value) is error
+
+
+@pytest.mark.parametrize("failure", [None, TuyaBleAuthenticationError("rejected")])
+async def test_each_lookup_has_its_own_session_and_releases_it(
+    hass, find, list_devices, failure
+):
+    """The account of one lookup never shares a cookie with another one."""
+    sessions = []
+
+    async def list_devices_and_remember_the_session(client):
+        sessions.append(client._gateway._session)
+        assert not sessions[-1].closed
+        if failure:
+            raise failure
+        return []
+
+    list_devices.side_effect = list_devices_and_remember_the_session
+    for _ in range(2):
+        with suppress(TuyaBleApiClientError):
+            await find()
+    assert sessions[0] is not sessions[1]
+    assert all(session.closed for session in sessions)
+    assert async_get_clientsession(hass) not in sessions

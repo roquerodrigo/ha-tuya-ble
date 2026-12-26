@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.device_registry import format_mac
 from tuya_ble_sdk import TuyaBleCloudClient
 
@@ -37,11 +37,13 @@ class TuyaBleAccount:
         The uuid decides, since both the advertisement and the account have it. The
         address is for an account whose record predates the uuid of today.
         """
-        client = TuyaBleCloudClient(
-            **self._credentials, session=async_get_clientsession(self._hass)
-        )
-        with translated_errors():
-            devices = await client.async_list_devices()
+        session = async_create_clientsession(self._hass, auto_cleanup=False)
+        client = TuyaBleCloudClient(**self._credentials, session=session)
+        try:
+            with translated_errors():
+                devices = await client.async_list_devices()
+        finally:
+            session.detach()
         formatted = format_mac(address)
         for device in devices:
             if device.uuid == uuid or (
