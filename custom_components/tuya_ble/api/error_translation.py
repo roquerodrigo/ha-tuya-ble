@@ -7,7 +7,6 @@ from tuya_ble_sdk import (
     TuyaBleAuthenticationError,
     TuyaBleCloudError,
     TuyaBleConnectionError,
-    TuyaBleError,
     TuyaBleHandshakeTimeoutError,
 )
 
@@ -24,17 +23,34 @@ if TYPE_CHECKING:
 
 
 @contextmanager
-def translated_errors() -> Iterator[None]:
-    """Raise the errors of the SDK as errors of the client."""
+def translated_errors(address: str | None = None) -> Iterator[None]:
+    """
+    Raise the errors of the SDK as errors of the client.
+
+    The Bluetooth stack may also raise errors the SDK does not know, which count as a
+    failure like the others. The address of the sensor is left out of the text, which
+    ends up in the log.
+    """
     try:
         yield
     except TuyaBleAuthenticationError as exception:
-        raise TuyaBleApiClientAuthenticationError(str(exception)) from exception
+        msg = _describe(exception, address)
+        raise TuyaBleApiClientAuthenticationError(msg) from exception
     except TuyaBleHandshakeTimeoutError as exception:
-        raise TuyaBleApiClientHandshakeTimeoutError(str(exception)) from exception
+        msg = _describe(exception, address)
+        raise TuyaBleApiClientHandshakeTimeoutError(msg) from exception
     except TuyaBleConnectionError as exception:
-        raise TuyaBleApiClientCommunicationError(str(exception)) from exception
+        msg = _describe(exception, address)
+        raise TuyaBleApiClientCommunicationError(msg) from exception
     except TuyaBleCloudError as exception:
-        raise TuyaBleApiClientResponseError(str(exception)) from exception
-    except TuyaBleError as exception:
-        raise TuyaBleApiClientError(str(exception)) from exception
+        msg = _describe(exception, address)
+        raise TuyaBleApiClientResponseError(msg) from exception
+    except Exception as exception:
+        msg = _describe(exception, address)
+        raise TuyaBleApiClientError(msg) from exception
+
+
+def _describe(exception: Exception, address: str | None) -> str:
+    """Return the text of an error, or its name when it has none."""
+    text = str(exception) or type(exception).__name__
+    return text.replace(address, "the sensor") if address else text

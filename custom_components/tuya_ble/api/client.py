@@ -31,7 +31,7 @@ class TuyaBleApiClient:
         self, device: BLEDevice, last_known: TuyaBleReading
     ) -> TuyaBleReading:
         """Return the last known reading with what the sensor reports now."""
-        with translated_errors():
+        with translated_errors(device.address):
             data_points = await TuyaBleClient(
                 device, self._credentials
             ).async_read_data_points()

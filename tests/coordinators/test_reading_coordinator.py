@@ -5,7 +5,7 @@ from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CoreState
 
-from ..conftest import ADDRESS
+from ..conftest import ADDRESS, CONFIG_DATA
 from ..soil_sensor import number
 
 CHECK_SECONDS = 30
@@ -311,3 +311,75 @@ async def test_stopping_home_assistant_during_a_read_releases_the_sensor(
 ):
     await hass.async_stop(force=True)
     assert soil_sensor.open_links == 0
+
+
+def records_of(caplog):
+    return [
+        (record.levelname, record.exc_info is not None)
+        for record in caplog.records
+        if record.name.startswith("custom_components.tuya_ble")
+        and record.levelname != "DEBUG"
+    ]
+
+
+async def test_an_outage_is_logged_once_as_information(
+    loaded_entry, advertise, pass_time, soil_sensor, caplog
+):
+    soil_sensor.is_reachable = False
+    await advertise()
+    await pass_time(3600)
+    assert records_of(caplog) == [("INFO", False)]
+    soil_sensor.is_reachable = True
+    await pass_time(3600)
+    await pass_time(900)
+    assert records_of(caplog) == [("INFO", False), ("INFO", False)]
+
+
+async def test_an_unexpected_failure_also_doubles_the_interval(
+    loaded_entry, advertise, pass_time, soil_sensor, caplog
+):
+    """The SDK lets through what the Bluetooth stack raises outside its own errors."""
+    soil_sensor.write_error = EOFError()
+    await advertise()
+    assert soil_sensor.open_links == 0
+    assert records_of(caplog) == [("ERROR", False)]
+    assert "EOFError" in caplog.text
+    await pass_time(1799)
+    assert soil_sensor.connections == 1
+    await pass_time(1)
+    assert soil_sensor.connections == 2
+
+
+async def test_the_log_never_identifies_the_sensor(
+    loaded_entry, advertise, pass_time, soil_sensor, caplog
+):
+    soil_sensor.is_reachable = False
+    await advertise()
+    soil_sensor.is_reachable = True
+    soil_sensor.accepts_pairing = False
+    await pass_time(3600)
+    soil_sensor.accepts_pairing = True
+    await pass_time(3600)
+    lines = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name.startswith("custom_components.tuya_ble")
+    ]
+    assert lines
+    assert not [
+        value
+        for value in (ADDRESS, "DDEEFF", *CONFIG_DATA.values())
+        if value != "gvygg3m8" and value in "\n".join(lines)
+    ]
+
+
+@pytest.mark.usefixtures("loaded_entry")
+async def test_the_refused_key_is_logged_once_while_the_form_is_open(
+    hass, advertise, pass_time, soil_sensor, caplog
+):
+    soil_sensor.accepts_pairing = False
+    await advertise()
+    await pass_time(3600)
+    assert len(reauth_flows(hass)) == 1
+    assert soil_sensor.connections == 2
+    assert [level for level, _ in records_of(caplog)].count("WARNING") == 1

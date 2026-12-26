@@ -1,6 +1,7 @@
 """Coordinator that reads one sensor when it is awake."""
 
 from datetime import timedelta
+from logging import DEBUG, ERROR, INFO
 from typing import TYPE_CHECKING
 
 from bluetooth_data_tools import monotonic_time_coarse
@@ -13,11 +14,13 @@ from homeassistant.components.bluetooth import (
 from homeassistant.components.bluetooth.active_update_coordinator import (
     ActiveBluetoothDataUpdateCoordinator,
 )
+from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_RECONFIGURE
 from homeassistant.core import CoreState, callback
 from homeassistant.helpers.event import async_track_time_interval
 
 from ..api import (
     TuyaBleApiClientAuthenticationError,
+    TuyaBleApiClientCommunicationError,
     TuyaBleApiClientError,
     TuyaBleApiClientHandshakeTimeoutError,
 )
@@ -68,6 +71,7 @@ class TuyaBleReadingCoordinator(ActiveBluetoothDataUpdateCoordinator["TuyaBleRea
             connectable=True,
         )
         self.config_entry = config_entry
+        self._entry_id = config_entry.entry_id
         self.data = TuyaBleReading()
         self._client = client
         self._scan_interval_seconds = scan_interval_seconds
@@ -171,9 +175,11 @@ class TuyaBleReadingCoordinator(ActiveBluetoothDataUpdateCoordinator["TuyaBleRea
             reading = await self._client.async_get_reading(device, self.data)
         except TuyaBleApiClientError as exception:
             self._handle_failure(exception)
-            raise
-        self._silent_handshakes = 0
+            return self.data
+        if self._failed_reads:
+            LOGGER.info("Entry %s: the sensor answers again", self._entry_id)
         self._failed_reads = 0
+        self._silent_handshakes = 0
         return reading
 
     def _handle_failure(self, exception: TuyaBleApiClientError) -> None:
@@ -183,13 +189,36 @@ class TuyaBleReadingCoordinator(ActiveBluetoothDataUpdateCoordinator["TuyaBleRea
         The sensor does not say that a local key is wrong. It ignores the handshake,
         which a busy sensor also does, so only several in a row count as a refusal.
         """
+        if self._failed_reads:
+            level = DEBUG
+        elif isinstance(exception, TuyaBleApiClientCommunicationError):
+            level = INFO
+        else:
+            level = ERROR
         self._failed_reads = min(self._failed_reads + 1, MAX_POLL_BACKOFF_DOUBLINGS)
+        LOGGER.log(
+            level,
+            "Entry %s: no reading, the next one is in %s seconds: %s",
+            self._entry_id,
+            self.poll_interval_seconds,
+            exception,
+        )
         if isinstance(exception, TuyaBleApiClientHandshakeTimeoutError):
             self._silent_handshakes += 1
         if (
             isinstance(exception, TuyaBleApiClientAuthenticationError)
             or self._silent_handshakes >= SILENT_HANDSHAKES_BEFORE_REAUTH
         ):
-            LOGGER.warning("The sensor refuses the local key: %s", exception)
             self._silent_handshakes = 0
-            self.config_entry.async_start_reauth(self.hass)
+            self._ask_for_credentials()
+
+    def _ask_for_credentials(self) -> None:
+        """Start reauthentication, unless a form for this entry is already open."""
+        if any(
+            self.config_entry.async_get_active_flows(
+                self.hass, {SOURCE_REAUTH, SOURCE_RECONFIGURE}
+            )
+        ):
+            return
+        LOGGER.warning("Entry %s: the sensor refuses the local key", self._entry_id)
+        self.config_entry.async_start_reauth(self.hass)
