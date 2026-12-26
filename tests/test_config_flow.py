@@ -162,6 +162,12 @@ async def test_an_advertisement_that_cannot_be_read_is_not_offered(hass, adverti
     assert result["reason"] == "no_devices_found"
 
 
+async def test_a_sensor_no_proxy_can_connect_to_is_not_listed(hass, advertise):
+    await advertise(connectable=False)
+    result = await _start_user_flow(hass)
+    assert result["reason"] == "no_devices_found"
+
+
 async def test_a_configured_sensor_is_not_offered_again(hass, config_entry, advertise):
     await advertise()
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
