@@ -2,14 +2,14 @@
 
 from typing import TYPE_CHECKING
 
-from tuya_ble_sdk import TuyaBleClient
-
 from ..const import LOGGER
 from .error_translation import translated_errors
 from .parsers import parse_reading
+from .session import TuyaBleSession
 
 if TYPE_CHECKING:
     from bleak.backends.device import BLEDevice
+    from homeassistant.core import HomeAssistant
     from tuya_ble_sdk import TuyaBleCredentials
 
     from ..models import TuyaBleReading
@@ -23,8 +23,9 @@ class TuyaBleApiClient:
     kept between the reads.
     """
 
-    def __init__(self, credentials: TuyaBleCredentials) -> None:
+    def __init__(self, hass: HomeAssistant, credentials: TuyaBleCredentials) -> None:
         """Initialize the client without connecting."""
+        self._hass = hass
         self._credentials = credentials
 
     async def async_get_reading(
@@ -32,8 +33,8 @@ class TuyaBleApiClient:
     ) -> TuyaBleReading:
         """Return the last known reading with what the sensor reports now."""
         with translated_errors(device.address):
-            data_points = await TuyaBleClient(
-                device, self._credentials
+            data_points = await TuyaBleSession(
+                self._hass, device, self._credentials
             ).async_read_data_points()
             reading = parse_reading(data_points, last_known)
         LOGGER.debug("Read the datapoints %s", sorted(data_points))
