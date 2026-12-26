@@ -80,6 +80,11 @@ async def test_entities_keep_their_identity(hass, existing_entry):
     }
 
 
+async def test_the_temperature_is_shown_with_one_decimal(hass, existing_entry):
+    temperature = er.async_get(hass).async_get("sensor.soil_sensor_temperature")
+    assert temperature.options["sensor"]["suggested_display_precision"] == 1
+
+
 async def test_the_device_keeps_its_identity(hass, existing_entry):
     [device] = dr.async_entries_for_config_entry(
         dr.async_get(hass), existing_entry.entry_id
