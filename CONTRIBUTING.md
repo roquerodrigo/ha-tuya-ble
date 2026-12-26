@@ -12,7 +12,8 @@ with:
   Bluetooth proxy;
 - what you did, what you expected and what happened;
 - the diagnostics downloaded from the integration's menu (the device id, the
-  local key and the device uuid are redacted) and the debug log.
+  local key, the device uuid and the Bluetooth addresses are left out) and the
+  debug log.
 
 ## Development setup
 
@@ -46,7 +47,7 @@ It runs, in order:
 ```bash
 uv run ruff format --check .                 # formatting
 uv run ruff check .                          # lint
-uv run mypy custom_components/tuya_ble       # type-check
+uv run mypy                                  # type-check
 uv run pytest                                # tests, coverage must stay at 90 % or more
 ```
 
@@ -58,11 +59,23 @@ Read [CODE_STYLE.md](CODE_STYLE.md) before adding or restructuring code.
 
 ## Adding a device
 
-Supported devices are listed in `custom_components/tuya_ble/products.py`,
+Supported devices are listed in `custom_components/tuya_ble/products/catalog.py`,
 keyed by Tuya product id. The entities each product exposes are listed in
-`SENSORS_BY_PRODUCT` in `custom_components/tuya_ble/sensor/__init__.py`, one
-class per entity. A new device needs an entry in both, its name under
-`device` and `selector.product` in the translations, and tests.
+`custom_components/tuya_ble/sensor/product_sensors.py`, one class per entity. A
+new device needs an entry in both, its name under `device` and
+`selector.product` in the translations, and tests. When it numbers its
+datapoints differently, it also needs its own parser in
+`custom_components/tuya_ble/api/parsers/`.
+
+## Updating Home Assistant
+
+The integration always runs on the latest stable Home Assistant. The version is
+written three times, and `tests/test_versions.py` keeps the three equal:
+`homeassistant` and `pytest-homeassistant` in `pyproject.toml`, and
+`homeassistant` in `hacs.json`. Dependabot proposes the first two in one pull
+request; push the new minimum in `hacs.json` to its branch. The same test names
+the version of `bleak` or `dbus-fast` when Home Assistant has moved to another
+one.
 
 ## Pull requests
 
