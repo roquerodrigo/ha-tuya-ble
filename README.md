@@ -30,7 +30,7 @@ implemented in the companion library
 
 ## Requirements
 
-- Home Assistant 2026.8.0 or newer.
+- Home Assistant 2026.12.3 or newer.
 - A Tuya SGS01 soil sensor.
 - A Bluetooth adapter on the Home Assistant host, or an
   [ESPHome Bluetooth proxy](https://esphome.io/components/bluetooth_proxy.html),
@@ -49,10 +49,6 @@ implemented in the companion library
    corner, enter `roquerodrigo/ha-tuya-ble` and select **Add**.
 2. Select **Install**.
 3. Restart Home Assistant.
-
-The Marketplace comes with Home Assistant 2026.11 and later. On older
-versions, add this repository to HACS as a custom repository of type
-**Integration** and install it from there.
 
 ### Manual
 
@@ -95,9 +91,9 @@ sensor in your Tuya account.
 
 The credentials are not tested during setup, because the sensor sleeps most of
 the time. The first reading arrives the next time the sensor announces itself,
-which can take several minutes. Until then the entities show as unknown. If
-the local key is wrong, Home Assistant asks you to re-authenticate at that
-point.
+which can take several minutes. Until then the entities have no value. If the
+local key is wrong, Home Assistant asks you to re-authenticate after a few
+readings.
 
 The device is named **Soil sensor** and the entry gets the model followed by
 the last six characters of the Bluetooth address, for example `SGS01 A1B2C3`.
@@ -105,7 +101,8 @@ the last six characters of the Bluetooth address, for example `SGS01 A1B2C3`.
 To change the credentials later, open the integration and select
 **Reconfigure**. Re-pairing the sensor in the Tuya app gives it a new local
 key. When that happens Home Assistant asks you to re-authenticate, with the
-same two choices as the first setup.
+same two choices as the first setup. Either way, the new credentials take effect
+right away.
 
 ## Options
 
@@ -143,6 +140,9 @@ doubles after each failure, up to one hour, and returns to your interval
 after the next successful reading. This keeps a sensor that is out of range
 from occupying a Bluetooth proxy that other devices also use.
 
+The entities are available while Home Assistant hears the sensor. A value the
+sensor has not reported yet shows as unknown.
+
 Readings are always local. The Tuya cloud is contacted only during setup,
 re-authentication or reconfiguration, and only if you choose
 **Use my Tuya account**.
@@ -174,7 +174,10 @@ Tuya app. Choose **Use my Tuya account** to read the new key.
 **Something else is wrong.** Enable debug logging from the integration's
 menu, reproduce the problem, then download the diagnostics and attach both to
 an [issue](https://github.com/roquerodrigo/ha-tuya-ble/issues). The device id,
-the local key and the device uuid are removed from the diagnostics.
+the local key, the device uuid and the Bluetooth addresses are removed from the
+diagnostics. The debug log still contains the Bluetooth address of the sensor,
+written by the library and by Home Assistant itself, so replace it before
+attaching the log if you prefer to keep it private.
 
 ## Known limitations
 

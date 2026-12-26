@@ -1,7 +1,5 @@
 """Constants for tuya_ble."""
 
-from __future__ import annotations
-
 from logging import Logger, getLogger
 
 LOGGER: Logger = getLogger(__package__)
@@ -18,8 +16,6 @@ CONF_UUID = "uuid"
 
 DEFAULT_SCAN_INTERVAL_SECONDS = 900
 MIN_SCAN_INTERVAL_SECONDS = 60
-
-MIN_LOCAL_KEY_LENGTH = 6
 
 SILENT_HANDSHAKES_BEFORE_REAUTH = 3
 

@@ -7,6 +7,9 @@
                 "description": "Escolha o dispositivo Tuya BLE que deseja adicionar.",
                 "data": {
                     "address": "Dispositivo"
+                },
+                "data_description": {
+                    "address": "Os dispositivos ouvidos por Bluetooth que ainda não foram configurados, por nome e endereço."
                 }
             },
             "bluetooth_confirm": {
@@ -25,6 +28,12 @@
                     "password": "Senha",
                     "country_code": "Código do país",
                     "region": "Região"
+                },
+                "data_description": {
+                    "email": "O e-mail com que você entra no app da Tuya.",
+                    "password": "A senha dessa conta.",
+                    "country_code": "O código telefônico do país em que a conta foi registrada, como 1 ou 55.",
+                    "region": "Onde a Tuya hospeda a conta, em geral a região desse país."
                 }
             },
             "manual": {
@@ -34,6 +43,11 @@
                     "device_id": "Device id",
                     "local_key": "Local key",
                     "product_id": "Produto"
+                },
+                "data_description": {
+                    "device_id": "O device id que a sua conta Tuya mostra para este dispositivo.",
+                    "local_key": "A local key que a sua conta Tuya mostra para este dispositivo. Ela muda quando o dispositivo é pareado de novo.",
+                    "product_id": "O modelo do dispositivo."
                 }
             },
             "reauth_confirm": {
@@ -68,8 +82,7 @@
             "no_devices_found": "Nenhum dispositivo Tuya BLE compatível foi encontrado por perto.",
             "not_supported": "Este dispositivo não é suportado pela integração.",
             "reauth_successful": "Re-autenticação concluída com sucesso.",
-            "reconfigure_successful": "Reconfiguração concluída com sucesso.",
-            "unique_id_mismatch": "O dispositivo não corresponde ao usado na configuração desta entrada."
+            "reconfigure_successful": "Reconfiguração concluída com sucesso."
         }
     },
     "options": {
@@ -79,6 +92,9 @@
                 "description": "O dispositivo é lido no máximo uma vez por intervalo, na próxima vez que ele se anunciar.",
                 "data": {
                     "scan_interval": "Intervalo mínimo entre leituras (segundos)"
+                },
+                "data_description": {
+                    "scan_interval": "Quanto tempo esperar entre duas leituras, em segundos. Um intervalo maior economiza bateria. Mais de uma hora conta como uma hora."
                 }
             }
         }

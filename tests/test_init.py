@@ -1,146 +1,32 @@
-from __future__ import annotations
-
-import pytest
 from homeassistant.config_entries import ConfigEntryState
 
-from custom_components.tuya_ble.const import DOMAIN
+from .conftest import CONFIG_DATA
 
 
-async def test_the_entry_loads(setup_integration):
-    assert setup_integration.state is ConfigEntryState.LOADED
+async def test_setup_and_unload(hass, loaded_entry, advertise, clock, soil_sensor):
+    assert loaded_entry.state is ConfigEntryState.LOADED
+    assert await hass.config_entries.async_unload(loaded_entry.entry_id)
+    assert loaded_entry.state is ConfigEntryState.NOT_LOADED
+    await advertise()
+    await clock.fire(30)
+    assert soil_sensor.connections == 0
 
 
-async def test_the_runtime_data_carries_the_product(setup_integration):
-    assert setup_integration.runtime_data.product.model == "SGS01"
-
-
-async def test_the_entry_unloads(hass, setup_integration):
-    assert await hass.config_entries.async_unload(setup_integration.entry_id)
-    await hass.async_block_till_done()
-
-    assert setup_integration.state is ConfigEntryState.NOT_LOADED
-
-
-async def test_an_unknown_product_refuses_to_set_up(
-    hass, mock_client, enable_custom_integrations
-):
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
-
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        data={
-            "address": "AA:BB:CC:DD:EE:FF",
-            "product_id": "unknown1",
-            "uuid": "x" * 16,
-            "device_id": "d" * 16,
-            "local_key": "k" * 16,
-        },
-        unique_id="aa:bb:cc:dd:ee:ff",
-    )
-    entry.add_to_hass(hass)
-    await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-
-    assert entry.state is ConfigEntryState.SETUP_ERROR
-
-
-async def test_changing_an_option_reloads_the_entry(hass, setup_integration):
-    from homeassistant.const import CONF_SCAN_INTERVAL
-
+async def test_an_unsupported_product_refuses_to_set_up(hass, config_entry):
     hass.config_entries.async_update_entry(
-        setup_integration, options={CONF_SCAN_INTERVAL: 120}
+        config_entry, data={**CONFIG_DATA, "product_id": "unknown0"}
     )
-    await hass.async_block_till_done()
-
-    assert setup_integration.state is ConfigEntryState.LOADED
-    assert setup_integration.runtime_data.coordinator._scan_interval_seconds == 120
-
-
-@pytest.mark.usefixtures("setup_integration")
-async def test_the_device_is_registered_by_its_bluetooth_connection(hass):
-    from homeassistant.helpers import device_registry as dr
-
-    from .conftest import ADDRESS
-
-    registry = dr.async_get(hass)
-    device = registry.async_get_device(connections={(dr.CONNECTION_BLUETOOTH, ADDRESS)})
-
-    assert device is not None
-    assert device.manufacturer == "Tuya"
-    assert device.model == "SGS01"
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+    assert config_entry.error_reason_translation_key == "unsupported_product"
 
 
-async def test_the_clock_drives_a_reading(hass, setup_integration, mock_client):
-    """
-    The timer registration itself must be covered, not just the callback.
-
-    Home Assistant drops a repeated advertisement and these sensors broadcast a
-    constant one, so this registration is the only thing that keeps them
-    updating; without a clock-driven test it can be deleted or misspelled with
-    the suite still green.
-    """
-    from datetime import timedelta
-    from unittest.mock import patch
-
-    from homeassistant.util import dt as dt_util
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
-
-    from custom_components.tuya_ble.const import POLL_CHECK_INTERVAL_SECONDS
-
-    from .conftest import service_info
-
-    mock_client.async_read_data_points.reset_mock()
-
-    with (
-        patch(
-            "custom_components.tuya_ble.coordinator.async_last_service_info",
-            return_value=service_info(),
-        ),
-        patch(
-            "custom_components.tuya_ble.coordinator.async_ble_device_from_address",
-            return_value=service_info().device,
-        ),
-    ):
-        async_fire_time_changed(
-            hass,
-            dt_util.utcnow() + timedelta(seconds=POLL_CHECK_INTERVAL_SECONDS + 1),
-        )
-        await hass.async_block_till_done()
-
-    assert mock_client.async_read_data_points.await_count == 1
-
-
-async def test_the_clock_stops_driving_readings_after_unload(
-    hass, setup_integration, mock_client
+async def test_hearing_a_configured_sensor_does_not_reload_it(
+    loaded_entry, advertise, soil_sensor
 ):
-    from datetime import timedelta
-    from unittest.mock import patch
-
-    from homeassistant.util import dt as dt_util
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
-
-    from custom_components.tuya_ble.const import POLL_CHECK_INTERVAL_SECONDS
-
-    from .conftest import service_info
-
-    await hass.config_entries.async_unload(setup_integration.entry_id)
-    await hass.async_block_till_done()
-    mock_client.async_read_data_points.reset_mock()
-
-    with (
-        patch(
-            "custom_components.tuya_ble.coordinator.async_last_service_info",
-            return_value=service_info(),
-        ),
-        patch(
-            "custom_components.tuya_ble.coordinator.async_ble_device_from_address",
-            return_value=service_info().device,
-        ),
-    ):
-        async_fire_time_changed(
-            hass,
-            dt_util.utcnow() + timedelta(seconds=POLL_CHECK_INTERVAL_SECONDS + 1),
-        )
-        await hass.async_block_till_done()
-
-    assert mock_client.async_read_data_points.await_count == 0
+    """Home Assistant writes the discovery to the entry, which is not a change of it."""
+    coordinator = loaded_entry.runtime_data.coordinator
+    await advertise()
+    assert loaded_entry.discovery_keys
+    assert loaded_entry.runtime_data.coordinator is coordinator
+    assert soil_sensor.connections == 1
