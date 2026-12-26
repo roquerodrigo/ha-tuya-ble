@@ -214,8 +214,11 @@ class TuyaBleReadingCoordinator(ActiveBluetoothDataUpdateCoordinator["TuyaBleRea
             LOGGER.error(
                 "Entry %s: unexpected failure\n%s", self._entry_id, exception.details
             )
-        if isinstance(exception, TuyaBleApiClientHandshakeTimeoutError):
-            self._silent_handshakes += 1
+        self._silent_handshakes = (
+            self._silent_handshakes + 1
+            if isinstance(exception, TuyaBleApiClientHandshakeTimeoutError)
+            else 0
+        )
         if (
             isinstance(exception, TuyaBleApiClientAuthenticationError)
             or self._silent_handshakes >= SILENT_HANDSHAKES_BEFORE_REAUTH
