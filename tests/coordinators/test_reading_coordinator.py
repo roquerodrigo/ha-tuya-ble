@@ -1,7 +1,12 @@
+import asyncio
 from unittest.mock import patch
 
 import pytest
-from homeassistant.components.bluetooth import async_register_scanner
+from homeassistant.components.bluetooth import (
+    BluetoothChange,
+    BluetoothScanningMode,
+    async_register_scanner,
+)
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import CoreState
@@ -349,6 +354,48 @@ async def test_reloading_during_a_read_never_opens_a_second_link(
     assert soil_sensor.open_links == 0
 
 
+@pytest.fixture
+async def mid_disconnect(loaded_entry, advertise, soil_sensor):
+    """Return a loaded entry whose read has ended and whose link is still open."""
+    soil_sensor.may_disconnect.clear()
+    await advertise(wait_background_tasks=False)
+    await soil_sensor.disconnecting.wait()
+    return loaded_entry
+
+
+async def test_unloading_during_the_disconnection_waits_for_it(
+    hass, mid_disconnect, soil_sensor
+):
+    unload = hass.async_create_task(
+        hass.config_entries.async_unload(mid_disconnect.entry_id)
+    )
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert not unload.done()
+    assert soil_sensor.open_links == 1
+    soil_sensor.may_disconnect.set()
+    assert await unload
+    assert soil_sensor.open_links == 0
+
+
+async def test_reloading_during_the_disconnection_never_opens_a_second_link(
+    hass, mid_disconnect, advertise, soil_sensor
+):
+    hass.loop.call_later(0.05, soil_sensor.may_disconnect.set)
+    await hass.config_entries.async_reload(mid_disconnect.entry_id)
+    await advertise()
+    assert soil_sensor.connections == 2
+    assert soil_sensor.most_open_links == 1
+
+
+async def test_a_disconnection_that_hangs_does_not_hold_the_unload(
+    hass, mid_disconnect
+):
+    """The SDK stops waiting after its own five seconds."""
+    assert await hass.config_entries.async_unload(mid_disconnect.entry_id)
+    assert mid_disconnect.state is ConfigEntryState.NOT_LOADED
+
+
 async def test_stopping_home_assistant_during_a_read_releases_the_sensor(
     hass, mid_read, soil_sensor
 ):
@@ -378,14 +425,13 @@ async def test_an_outage_is_logged_once_as_information(
     assert records_of(caplog) == [("INFO", False), ("INFO", False)]
 
 
-async def test_an_unexpected_failure_also_doubles_the_interval(
+async def test_a_failure_the_sdk_lets_through_also_doubles_the_interval(
     loaded_entry, advertise, pass_time, soil_sensor, caplog
 ):
-    """The SDK lets through what the Bluetooth stack raises outside its own errors."""
     soil_sensor.write_error = EOFError()
     await advertise()
     assert soil_sensor.open_links == 0
-    assert records_of(caplog) == [("ERROR", False)]
+    assert records_of(caplog) == [("INFO", False)]
     assert "EOFError" in caplog.text
     await pass_time(1799)
     assert soil_sensor.connections == 1
@@ -426,3 +472,64 @@ async def test_the_refused_key_is_logged_once_while_the_form_is_open(
     assert len(reauth_flows(hass)) == 1
     assert soil_sensor.connections == 2
     assert [level for level, _ in records_of(caplog)].count("WARNING") == 1
+
+
+async def test_a_bug_logs_its_traceback_once_until_the_next_reading(
+    loaded_entry, advertise, pass_time, soil_sensor, caplog
+):
+    soil_sensor.is_reachable = False
+    await advertise()
+    soil_sensor.is_reachable = True
+    bug = KeyError(f"no path for dev_{ADDRESS.replace(':', '_')}")
+    soil_sensor.write_error = bug
+    await pass_time(3600)
+    await pass_time(3600)
+    errors = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelname == "ERROR" and "tuya_ble" in record.name
+    ]
+    assert len(errors) == 1
+    assert "Traceback (most recent call last)" in errors[0]
+    assert "in write_gatt_char" in errors[0]
+    assert "KeyError" in errors[0]
+    assert "AA_BB" not in errors[0]
+    soil_sensor.write_error = None
+    await pass_time(3600)
+    soil_sensor.write_error = bug
+    await pass_time(3600)
+    assert caplog.text.count("Traceback (most recent call last)") == 2
+
+
+@pytest.mark.usefixtures("loaded_entry")
+async def test_a_refused_key_adds_nothing_to_an_open_reconfiguration(
+    hass, config_entry, advertise, soil_sensor, caplog
+):
+    await config_entry.start_reconfigure_flow(hass)
+    soil_sensor.accepts_pairing = False
+    await advertise()
+    assert soil_sensor.connections == 1
+    assert not reauth_flows(hass)
+    assert "WARNING" not in [level for level, _ in records_of(caplog)]
+
+
+async def test_the_sensor_is_heard_without_an_active_scan(loaded_entry):
+    """A scan request would cost battery at every advertisement."""
+    coordinator = loaded_entry.runtime_data.coordinator
+    assert coordinator.mode is BluetoothScanningMode.PASSIVE
+
+
+async def test_a_sensor_nobody_can_connect_to_is_not_read(
+    hass, loaded_entry, clock, soil_sensor
+):
+    """The last path that could connect may be gone when the check runs."""
+    listener = BluetoothProxy(LISTENER_ADDRESS, connectable=False)
+    unregister = async_register_scanner(hass, listener)
+    heard = service_info(time=clock.now, source=LISTENER_ADDRESS, connectable=False)
+    listener.hear(hass, heard)
+    loaded_entry.runtime_data.coordinator._async_handle_bluetooth_event(
+        heard, BluetoothChange.ADVERTISEMENT
+    )
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert soil_sensor.connections == 0
+    unregister()
