@@ -62,6 +62,9 @@ class SoilSensor:
         self.may_connect = asyncio.Event()
         self.may_connect.set()
         self.connected = asyncio.Event()
+        self.may_disconnect = asyncio.Event()
+        self.may_disconnect.set()
+        self.disconnecting = asyncio.Event()
         self._notify = None
         self._reassembler = PacketReassembler()
         self._sequence_number = 100
@@ -82,7 +85,8 @@ class SoilSensor:
         self._notify = callback
 
     async def disconnect(self) -> None:
-        await asyncio.sleep(0)
+        self.disconnecting.set()
+        await self.may_disconnect.wait()
         self.open_links -= 1
 
     async def write_gatt_char(self, _characteristic, packet, **_kwargs) -> None:

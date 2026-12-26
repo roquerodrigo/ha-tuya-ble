@@ -18,8 +18,8 @@ LAST_KNOWN = TuyaBleReading(soil_moisture=51)
 
 
 @pytest.fixture
-def read(soil_sensor):
-    client = TuyaBleApiClient(TuyaBleCredentials(UUID, DEVICE_ID, LOCAL_KEY))
+def read(hass, soil_sensor):
+    client = TuyaBleApiClient(hass, TuyaBleCredentials(UUID, DEVICE_ID, LOCAL_KEY))
     device = BLEDevice(address=ADDRESS, name="TY", details={})
     return lambda: client.async_get_reading(device, LAST_KNOWN)
 

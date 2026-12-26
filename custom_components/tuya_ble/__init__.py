@@ -42,11 +42,12 @@ async def async_setup_entry(
         hass=hass,
         config_entry=entry,
         client=TuyaBleApiClient(
+            hass,
             TuyaBleCredentials(
                 uuid=config["uuid"],
                 device_id=config["device_id"],
                 local_key=config["local_key"],
-            )
+            ),
         ),
         address=config["address"],
         scan_interval_seconds=options.get(
