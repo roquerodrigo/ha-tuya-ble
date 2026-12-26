@@ -1,5 +1,37 @@
 # Changelog
 
+## [2.0.0](https://github.com/roquerodrigo/ha-tuya-ble/compare/v1.2.2...v2.0.0) (2026-12-26)
+
+This release requires Home Assistant 2026.12.3, fixes several connection and setup problems, and improves diagnostics and logging.
+
+### Breaking changes
+
+- Home Assistant 2026.12.3 or newer is now required, so update it first; sensors and settings need no changes. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+
+### New features
+
+- Enabling debug logging for the integration now also includes the messages of the Tuya BLE library. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+- The integration now declares its category and Bluetooth connectivity, so it can be found by them in the Home Assistant Marketplace. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+
+### Improvements
+
+- The setup and options forms now explain each of their fields. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+- Diagnostics now include every value the sensor sent, with its type, and no longer contain Bluetooth addresses. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+- A sensor outage is now logged once as information when it starts and once when it ends, without the Bluetooth address. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+- Entities now have the `icon` attribute. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+
+### Bug fixes
+
+- Home Assistant recording a discovery no longer reloads the integration and causes an extra connection to the sensor. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+- Reloading or unloading during a reading no longer leaves the reading running or opens a second connection to the sensor. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+- Unexpected errors now increase the wait before the next reading attempt, as other failures already did. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+- A sensor that does not answer the handshake now triggers reauthentication only after three times in a row. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+- Reconfiguring an entry that failed to start now reloads it and keeps the chosen product. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+- Adding a sensor no longer fails when it goes out of range while the form is open. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+- A value the sensor did not report is now shown as unknown, never as zero. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+- Tuya account lookups no longer reuse cookies from earlier lookups, including those made with a different account. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+- Diagnostics can now be downloaded when the integration failed to load. ([#58](https://github.com/roquerodrigo/ha-tuya-ble/pull/58))
+
 ## [1.2.2](https://github.com/roquerodrigo/ha-tuya-ble/compare/v1.2.1...v1.2.2) (2026-11-30)
 
 ### Improvements
