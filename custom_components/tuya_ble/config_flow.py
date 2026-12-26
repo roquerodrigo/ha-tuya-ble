@@ -58,6 +58,7 @@ class TuyaBleFlowHandler(ConfigFlow, domain=DOMAIN):
     _discovery: TuyaBleDiscovery
     _entry: TuyaBleConfigEntry | None = None
     _name: str
+    _nearby: dict[str, TuyaBleDiscovery]
     _product: TuyaBleProduct | None
 
     @staticmethod
@@ -93,18 +94,23 @@ class TuyaBleFlowHandler(ConfigFlow, domain=DOMAIN):
         self,
         user_input: Mapping[str, str] | None = None,
     ) -> ConfigFlowResult:
-        """Let the user pick one of the sensors seen nearby."""
-        nearby = self._discover_nearby()
-        if not nearby:
-            return self.async_abort(reason="no_devices_found")
+        """
+        Let the user pick one of the sensors seen nearby.
+
+        The choice is among those the form showed: one of them may be out of reach by
+        the time it is submitted.
+        """
         if user_input is not None:
-            discovery = nearby[user_input[CONF_ADDRESS]]
+            discovery = self._nearby[user_input[CONF_ADDRESS]]
             await self.async_set_unique_id(
                 format_mac(discovery.address), raise_on_progress=False
             )
             self._abort_if_unique_id_configured()
             self._adopt_discovery(discovery)
             return await self.async_step_bluetooth_confirm()
+        self._nearby = self._discover_nearby()
+        if not self._nearby:
+            return self.async_abort(reason="no_devices_found")
         return self.async_show_form(
             step_id="user",
             data_schema=probatio.Schema(
@@ -112,7 +118,7 @@ class TuyaBleFlowHandler(ConfigFlow, domain=DOMAIN):
                     probatio.Required(CONF_ADDRESS): probatio.In(
                         {
                             address: f"{discovery.name} ({address})"
-                            for address, discovery in nearby.items()
+                            for address, discovery in self._nearby.items()
                         }
                     )
                 }
