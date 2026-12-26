@@ -25,7 +25,7 @@ run `uv run ruff format --check .`, `uv run ruff check .` and
 
   | Package | Holds |
   |---|---|
-  | `api/` | `client.py` (the sensor), `account.py` (the Tuya account), `error_translation.py`, `parsers/` (SDK data to model) and `exceptions/` |
+  | `api/` | `client.py` and `session.py` (the sensor), `account.py` (the Tuya account), `error_translation.py`, `address_mask.py`, `parsers/` (SDK data to model) and `exceptions/` |
   | `coordinators/` | one coordinator per file |
   | `entities/` | the base entity |
   | `flows/` | the options flow and one form schema builder per file |
@@ -178,8 +178,10 @@ explaining the deliberate narrowing, and only where mypy asks for it.
 - `api/error_translation.py` turns every error of the SDK, and any other the
   Bluetooth stack raises, into one of `api/exceptions/`:
   `TuyaBleApiClientError` (base) → `…CommunicationError` (with
-  `…HandshakeTimeoutError` under it), `…AuthenticationError` and
-  `…ResponseError`. Everything above only catches this hierarchy.
+  `…HandshakeTimeoutError` under it), `…AuthenticationError`, `…ResponseError` and
+  `…UnexpectedError`, which is a bug and the only one logged with its traceback.
+  Everything above only catches this hierarchy. `mask_addresses` removes every
+  Bluetooth address from the texts.
 - An error raised during the setup carries a `translation_key`, with its text
   under `exceptions.<key>.message`.
 
