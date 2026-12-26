@@ -2,7 +2,7 @@
 
 Style conventions for the `ha-tuya-ble` project. Before committing,
 run `uv run ruff format --check .`, `uv run ruff check .` and
-`uv run mypy custom_components/tuya_ble` — all must exit cleanly.
+`uv run mypy` — all must exit cleanly.
 `uv run pytest` (with the 90 % coverage gate) follows.
 
 **Always read this file before adding or restructuring code.**
@@ -10,7 +10,8 @@ run `uv run ruff format --check .`, `uv run ruff check .` and
 ## Language
 
 - Code is written in **English**: file names, class names, function names,
-  variable names, dictionary keys, identifier strings.
+  variable names, dictionary keys, identifier strings, and also comments,
+  documentation and commits.
 - The conversation language with the user can be Portuguese or anything else;
   what is committed to disk stays English.
 - User-facing strings live in `custom_components/tuya_ble/translations/{en,pt-BR}.json`
@@ -18,111 +19,108 @@ run `uv run ruff format --check .`, `uv run ruff check .` and
 
 ## File organization
 
-- **One top-level class per file — including TypedDicts and dataclasses.**
-  Multiple semantically related classes (exception families, sensor entities
-  for one platform, the typed payloads and runtime data) get grouped into a
-  package directory with one class per submodule and an `__init__.py`
-  re-exporting the public symbols.
-  - Example: `data/` contains `config_data.py`, `options_data.py`,
-    `diagnostics_entry.py`, `diagnostics_payload.py`, `runtime.py`, plus an
-    `__init__.py`. Every TypedDict and dataclass gets its own file — a flat
-    multi-class `data.py` is migration debt, not a valid layout.
-  - **Relaxations**: a TypedDict or `type` alias consumed by a single module
-    may live in that consuming module instead of its own file, and leaf
-    dataclasses that describe fragments of the same payload may share one
-    module. The package-with-one-class-per-submodule layout remains the
-    default the moment a shape is shared across modules.
-- **`type` aliases are the exception: they live in `data/__init__.py`**
-  alongside the re-exports (`JsonPrimitive`, `JsonValue`, `JsonObject`,
-  `TuyaBleConfigEntry`, `TuyaBleDataPoints`), not in their own files.
-- **Helper functions** may live in the same file as the single class that uses
-  them (e.g. `_validate` in `config_flow.py`).
-- **`__init__.py` of the integration package** wires `async_setup_entry`,
-  `async_unload_entry`, `async_reload_entry` and nothing else.
+- **The root of the integration holds only the modules Home Assistant looks up
+  by name** (`__init__.py`, `config_flow.py`, `diagnostics.py`), plus `const.py`.
+  Everything else lives in a package named after its concept:
+
+  | Package | Holds |
+  |---|---|
+  | `api/` | `client.py` (the sensor), `account.py` (the Tuya account), `error_translation.py`, `parsers/` (SDK data to model) and `exceptions/` |
+  | `coordinators/` | one coordinator per file |
+  | `entities/` | the base entity |
+  | `flows/` | the options flow and one form schema builder per file |
+  | `models/` | the data types, grouped by subject (`config/`, `diagnostics/`, `discovery/`, `product/`, `reading/`) |
+  | `products/` | the catalog of supported products |
+  | `sensor/` | one entity per file, `product_sensors.py` with the sensors of each product, and `__init__.py` with `PARALLEL_UPDATES` and `async_setup_entry` |
+
+- **One top-level class per file, with no exceptions**: entities, models,
+  TypedDicts, enums and exceptions. A platform is a package even with a single
+  entity.
+- Group by concept, then by kind. Split a package that starts to mix two
+  subjects, and do not repeat its name in the files inside it.
+- A package re-exports in `__init__.py` what the outside uses.
+- A helper function lives in the file of the class that uses it, or in a file
+  named after what it does. `type` aliases live next to the model they
+  describe; the JSON ones are in `models/json_types.py`.
+- **`__init__.py` of the integration package** wires `async_setup_entry` and
+  `async_unload_entry` and nothing else.
+
+## Models
+
+- A model is a **clean value**: `@dataclass(frozen=True, slots=True)` with
+  fields, and at most properties that only read them.
+- No conversion inside it (`from_api`, `to_dict`), no I/O and no Home Assistant.
+  A parser in `api/parsers/` turns what the SDK returns into the model. A value
+  the sensor never reported, or reported in a form that cannot be read, is
+  `None`, never 0.
+- `TypedDict` only for what really is JSON: the entry data, the options, what a
+  form collects and the diagnostics.
 
 ## Entities: one class per entity
 
 - **One class per entity.** Every entity gets its own dedicated class — never
   share a generic class parameterized by an `EntityDescription` subclass with
   callable fields like `value_fn` or `action_fn`. Encode the entity's behaviour
-  directly in its class via `@property` and class-level `_attr_*` constants
-  (or a plain `EntityDescription` instance assigned at the class level).
-  - Don't write an `<DOMAIN><Platform>Description` subclass with a
-    `value_fn` / `action_fn` field.
-  - Do write `<DOMAIN><Name><Platform>` (e.g. `TuyaBleStatusSensor`,
-    `TuyaBleCancelButton`, `TuyaBleDoorBinarySensor`).
+  directly in its class via `@property` and class-level `_attr_*` constants, and
+  name it `TuyaBle<Name><Platform>` (e.g. `TuyaBleSoilMoistureSensor`).
 - The reason: each entity is a discrete contract; mixing them through a
   generic class hides the contract behind indirection and discourages per-entity
   refinement (icons, state attributes, custom logic).
-- **Entity icons live in `icons.json`**
-  (`entity.<platform>.<translation_key>.default`), keyed by the entity's
-  `translation_key` — not in `_attr_icon`. The icons file supports state- and
-  range-based variants and keeps presentation out of Python.
+- **Everything that describes an entity is declared in its class**, the icon
+  included: `_attr_icon` when it is fixed, an `icon` property when it follows
+  the state. Only names and state labels live elsewhere, in `translations/`,
+  because each language has its own. There is no `icons.json`.
 
 ## Naming
 
-- Public classes are prefixed with `TuyaBle` (rename to
-  `<YourDomain>` when forking).
+- Public classes are prefixed with `TuyaBle`. The SDK uses the same prefix, so an
+  error of the integration starts with `TuyaBleApiClient`.
 - Concrete platform entities end with the entity type:
-  `TuyaBleSensor`, `TuyaBleBinarySensor`,
-  `TuyaBleSwitch`.
-- Exception classes end with `Error`. The device errors are the SDK's
-  (`TuyaBleError`, `…ConnectionError`, `…AuthenticationError`,
-  `…ProtocolError`); the integration adds none of its own.
+  `TuyaBleBatterySensor`, `TuyaBleTemperatureSensor`.
+- Exception classes end with `Error`.
 - Private attributes / functions are prefixed with `_`.
 
 ## Typing
 
-**Strict typing. No generics, no `Any`.** Mypy (`uv run mypy custom_components/tuya_ble`) enforces this.
+**Strict typing. No generics, no `Any`.** Mypy (`uv run mypy`) enforces this.
 
 Banned: `typing.Any`, `object` as a value type, bare `dict` / `list` / `tuple` /
 `set`, `dict[str, Any]`, `Mapping[str, Any]`.
 
 Required:
 
-- `TypedDict` for known dict / JSON shapes (see the `data/` package for the
-  canonical examples: `TuyaBleConfigData`, `TuyaBleOptionsData`,
-  `TuyaBleDiagnosticsPayload`, one per file).
-- `@dataclass` for structured records (`TuyaBleData` in
-  `data/runtime.py`).
+- Frozen dataclasses for the models and `TypedDict` for persisted JSON (see
+  "Models").
 - Named `type` aliases for recursive / shared shapes — `JsonPrimitive`,
-  `JsonValue`, `JsonObject` in `data/__init__.py`.
+  `JsonValue`, `JsonObject` in `models/json_types.py`.
 - `frozenset[str]` / `tuple[str, ...]` for fixed string collections.
 - `cast("TypedDictName", value)` at HA framework boundaries that hand us a
   permissive type (e.g. `entry.data` is `MappingProxyType[str, Any]`).
 
 When narrowing an HA-provided callback signature, mypy reports `[override]`
 (Liskov violation). Add `# type: ignore[override]` with a one-line comment
-explaining the deliberate narrowing; do not add one where mypy does not ask
-for it — `warn_unused_ignores` turns a stale one into an error.
+explaining the deliberate narrowing, and only where mypy asks for it.
 
 ## Properties and `__init__`
 
-- **Always prefer `@property`** over assigning `_attr_*` values in `__init__`.
-  Properties are computed lazily from backing fields stored on the parent class
-  (e.g. `self.coordinator`, `self.entity_description`).
+- **A fixed value is an `_attr_*` constant of the class; a value that can change
+  is a `@property`.** `translation_key`, `icon`, `device_class`, units and `options` are
+  constants. `unique_id`, `device_info`, `available` and the state are
+  properties. `sensor/temperature_sensor.py` is the example.
+- **Never assign `_attr_*` in `__init__` or in a method.** State the entity owns
+  itself is a private field read by a property.
 - When the body of `__init__` would only call `super().__init__(...)`, omit
   `__init__` entirely and let Python inherit the parent.
-- Class-level constants like `_attr_has_entity_name = True` and
-  `_attr_device_class = …` are fine — they don't depend on instance state.
 
 ## Imports
 
-- Always start every module with `from __future__ import annotations` so type
-  hints become lazy strings and the runtime cost of `if TYPE_CHECKING` imports
-  is zero.
-- Same-package relative imports (`from .module import …`) are the default.
-- Move type-only imports into a `TYPE_CHECKING` block (Ruff `TC001`/`TC003`):
-
-  ```python
-  from __future__ import annotations
-  from typing import TYPE_CHECKING
-
-  if TYPE_CHECKING:
-      from collections.abc import Mapping
-      from .data import TuyaBleConfigData
-  ```
-
+- No `from __future__ import annotations`. Python 3.14 evaluates annotations
+  only when they are read, so a name imported under `TYPE_CHECKING` needs no
+  quotes. Quotes remain in `cast("Name", value)` and in the brackets of a base
+  class.
+- Relative imports (`from .module import …`, `from ..models import …`) are the
+  convention, and `TID252` is ignored for the whole project.
+- Move type-only imports into a `TYPE_CHECKING` block (Ruff `TC001`/`TC003`).
 - `noqa` comments are reserved for unavoidable framework constraints (e.g.
   `# noqa: ARG001` for HA-framework callback parameters that must exist but go
   unused). Document the reason inline if non-obvious. Never silence to "make
@@ -166,68 +164,66 @@ for it — `warn_unused_ignores` turns a stale one into an error.
   - `warning` — recoverable failures (transient API error, falling back).
   - `error` / `exception` — unrecoverable in current cycle; pair `exception`
     with caught exceptions inside `except` blocks for full tracebacks.
-- Never log secrets (`token`, `password`, `key`, full headers). The
-  `Coordinator → UpdateFailed` mapping should swallow the original exception's
-  string form when it could expose them.
+- Never log the local key or the password of the account, nor what `TO_REDACT`
+  hides: the address, the uuid and the device id. The entry title ends in the
+  address, so a log line names the entry by its id. Users attach both the log and
+  the diagnostics to a report.
 
 ## Error messages
 
 - Format: `"Failed to <verb> <object>: <cause>"` where `<cause>` is the
   exception or a short reason. Keep them short and grep-able.
-- Pre-validate inputs before the network call so user-facing errors point at
-  the bad input, not a downstream traceback (`config_flow._validate` rejects
-  malformed credentials before contacting the API).
-- The device errors come from the SDK's own hierarchy — `TuyaBleError` (base)
-  → `…ConnectionError`, `…AuthenticationError`, `…ProtocolError`. The
-  integration only catches those; it never lets a raw `bleak` exception through
-  its own layers.
+- `config_flow._validate` rejects the credentials that cannot work. The others are
+  not tried while the flow is open (see `CLAUDE.md`).
+- `api/error_translation.py` turns every error of the SDK, and any other the
+  Bluetooth stack raises, into one of `api/exceptions/`:
+  `TuyaBleApiClientError` (base) → `…CommunicationError` (with
+  `…HandshakeTimeoutError` under it), `…AuthenticationError` and
+  `…ResponseError`. Everything above only catches this hierarchy.
+- An error raised during the setup carries a `translation_key`, with its text
+  under `exceptions.<key>.message`.
 
 ## Coordinator and runtime data
 
-- All API state flows through `entry.runtime_data: TuyaBleData`
-  (`data/runtime.py`). Never store integration state in `hass.data` — `runtime_data` is
-  auto-discarded on unload, the legacy `hass.data[DOMAIN][entry_id]` pattern is
-  not.
+- All state flows through `entry.runtime_data: TuyaBleData`
+  (`models/runtime_data.py`), which holds only what the entities and the
+  diagnostics read. Never store integration state in `hass.data`.
 - The coordinator is an
-  `ActiveBluetoothDataUpdateCoordinator[TuyaBleDataPoints | None]`. Its
-  `needs_poll_method` is the single place that decides whether a reading is
-  due, and it is reached from two directions: a Bluetooth advertisement, and a
-  `POLL_CHECK_INTERVAL_SECONDS` timer that re-offers the last advertisement —
-  necessary because Home Assistant suppresses an advertisement identical to the
-  previous one, which is all these devices ever send.
-  `entry.async_on_unload(coordinator.async_start())` registers the first and
-  `entry.async_on_unload(async_track_time_interval(...))` the second;
-  `coordinator.data` is `None` until the first successful reading.
-- Error handling inside the poll method:
-  - Authentication errors → call `config_entry.async_start_reauth(hass)` and
-    re-raise, so the previous reading is kept and the user is prompted.
-  - Handshake timeouts are counted; `SILENT_HANDSHAKES_BEFORE_REAUTH`
-    consecutive ones start the reauth flow too, because a device with a wrong
-    key ignores the handshake instead of rejecting it.
-  - Every failed read doubles the poll interval, up to
-    `MAX_POLL_INTERVAL_SECONDS`, until the next successful one.
-  - The error is then re-raised and left to the base coordinator, which logs it
-    once and keeps the entities on their last known values.
-  - Never log a local key or a device id.
+  `ActiveBluetoothDataUpdateCoordinator["TuyaBleReading"]`, not a
+  `DataUpdateCoordinator`: `CLAUDE.md` says why. Its base class of Home Assistant
+  accepts neither `config_entry` nor `always_update`.
+- `data` is never `None`: it starts as an empty `TuyaBleReading`.
+- The setup never waits for the sensor, and a failed read never raises:
+  - Every failure doubles the interval, up to `MAX_POLL_INTERVAL_SECONDS`, until
+    the next successful read. The entities keep the last values.
+  - `TuyaBleApiClientAuthenticationError`, or
+    `SILENT_HANDSHAKES_BEFORE_REAUTH` ignored handshakes in a row, start the
+    `SOURCE_REAUTH` flow.
+  - The start and the end of an outage are logged once each, and the failures in
+    between only at `debug`.
+- A read runs in `entry.async_create_background_task`, so that unloading the entry
+  cancels it and waits for the sensor to be released.
 
-## Config / options / repairs / diagnostics
+## Config / options / diagnostics
 
 - `config_flow.py` carries `bluetooth`, `bluetooth_confirm`, `user`, `account`,
-  `manual`, `reauth`, `reauth_confirm` and `reconfigure` steps. The `account`
-  step builds its form with `_account_schema`; the `manual` step uses the
-  `_validate` helper and the `_credentials_schema` builder.
-- `options_flow.py` holds the single `TuyaBleOptionsFlow`
-  class. New options keys go into the `TuyaBleOptionsData`
-  TypedDict in `data/options_data.py`.
-- `diagnostics.py` returns `TuyaBleDiagnosticsPayload`. Sensitive
-  keys go into the `TO_REDACT: frozenset[str]` constant.
+  `manual`, `reauth`, `reauth_confirm` and `reconfigure` steps. Every path ends in
+  `_async_store`, which creates the entry or updates it through
+  `async_update_reload_and_abort`.
+- `flows/options_flow.py` holds the single `TuyaBleOptionsFlow` class, an
+  `OptionsFlowWithReload`. New options keys go into the `TuyaBleOptionsData`
+  TypedDict in `models/config/options_data.py`.
+- `diagnostics.py` returns `TuyaBleDiagnosticsPayload`. Sensitive keys go into
+  the `TO_REDACT: frozenset[str]` constant. The entry title is left out, because
+  it ends in the address.
 
 ## Translations
 
 - Two locales: `en.json` and `pt-BR.json`. `tests/test_translations.py`
   parametrizes over every locale and fails if their nested key sets diverge.
 - Options strings live under `options.step.init.data`; flow strings under
-  `config.step.<step_id>`; entity names under `entity.<platform>.<key>.name`.
+  `config.step.<step_id>`; entity names under `entity.<platform>.<key>.name`; errors shown to the user
+  under `exceptions.<key>.message`. Every form field has a `data_description`.
 
 ## HACS publishing requirements
 
@@ -241,25 +237,18 @@ the [Home Assistant Marketplace](https://contributors.home-assistant.io/marketpl
   `issue_tracker`, `codeowners`. The `version` key is **mandatory for custom
   integrations** (omit it in core integrations only) and must parse as
   `AwesomeVersion` — CalVer or SemVer.
-- `manifest.json` also declares `integration_type`. JSON carries no comments,
-  so the choice is recorded here: the blueprint ships `service` because one
-  config entry of the sample integration represents an account on a cloud
-  service — pick `device` when an entry is a single physical device, or `hub`
-  when it is a gateway exposing several, and adjust per fork.
+- `integration_type` is `device`, because an entry is one physical sensor.
 - `hacs.json` at the repo root pins the minimum HA core via the
-  `homeassistant` key. This is the third HA pin (see `CLAUDE.md`).
-- Brand assets live under `custom_components/<domain>/brand/` — `icon.png`,
-  `logo.png` (+ `@2x` variants) and `icon.svg` — and are served from there.
-  The blueprint ships **obvious `TODO` placeholders** (a slate box stamped
-  `TODO / replace me`), not sample artwork, so a fork cannot mistake them for
-  the real brand. Replace every file per integration with the real brand of the
-  device or service being integrated.
-- A `README.md` at the repo root is required; HACS surfaces it as the
-  integration description. Its header follows the layout below.
+  `homeassistant` key, always the latest release (see `CLAUDE.md`).
+- Brand assets live under `custom_components/tuya_ble/brand/` — `icon.png`,
+  `logo.png` (+ `@2x` variants) and `icon.svg`. The icon is square and the logo
+  landscape. Home Assistant serves this directory directly.
+- A `README.md` at the repo root is required; HACS and the Marketplace show it
+  on the integration's page.
 
-[release-autopilot](https://github.com/roquerodrigo/release-autopilot) tags a
-release on every merge of the release pull request to `main`; HACS surfaces
-the five most recent GitHub releases to users, so keep the changelog grep-able.
+[Release Autopilot](https://github.com/marketplace/actions/release-autopilot) tags a release each time the
+release pull request merges into `main`; HACS surfaces the five most recent
+GitHub releases to users, so keep the changelog grep-able.
 
 ## README header
 
@@ -297,7 +286,7 @@ when, and only when, the repository is made public.
 
 ## Quality scale
 
-- `quality_scale.yaml` is **optional** and the blueprint does not ship one. It
+- `quality_scale.yaml` is **optional** and this repository does not ship one. It
   is required only when `manifest.json` declares a `quality_scale` tier — and
   then every claim in it must be honest (`done` only when the rule is actually
   implemented; use `todo`/`exempt` otherwise).
@@ -325,8 +314,8 @@ the equivalent direct commands).
 ## Conventional commits
 
 All commits follow [Conventional Commits](https://www.conventionalcommits.org/),
-which `release-autopilot` parses to bump the version and write the release
-notes and `CHANGELOG.md`:
+which Release Autopilot parses to bump the version and write the release notes
+and `CHANGELOG.md`:
 
 | Type | Meaning | Bump |
 |---|---|---|
@@ -348,9 +337,9 @@ notes and `CHANGELOG.md`:
 
 - Ruff configuration lives in `pyproject.toml` (`[tool.ruff]`) with `select = ["ALL"]`.
 - Mypy configuration lives in `pyproject.toml` (`[tool.mypy]`). Run both with
-  `uv run ruff check .` and `uv run mypy custom_components/tuya_ble`.
+  `uv run ruff check .` and `uv run mypy`.
 - After every change run `uv run ruff format --check .`, `uv run ruff check .`,
-  `uv run mypy custom_components/tuya_ble` and `uv run pytest`.
+  `uv run mypy` and `uv run pytest`.
   Both gates mirror CI. `scripts/lint` is a thin wrapper that only chains
   these four commands — running it or running the commands directly is
   equivalent; the wrapper exists so CI, docs and local habits share one

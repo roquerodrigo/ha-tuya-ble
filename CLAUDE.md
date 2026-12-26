@@ -14,13 +14,6 @@ This file deliberately avoids restating those rules. It only adds:
 2. The architectural reasoning that is not obvious from `CODE_STYLE.md` alone.
 3. The device and protocol notes the design rests on.
 
-## Current state
-
-`custom_components/tuya_ble/` reads a Tuya BLE device over Bluetooth. The
-protocol lives in the companion SDK `tuya-ble-sdk`, which this integration pins
-exactly from `manifest.json`. The architecture section below records what
-exists and why.
-
 ## Verification workflow
 
 **After every code change, always run lint then tests, in that order, before declaring the task done. Either run `scripts/lint` (a thin wrapper that only chains the four commands) or run them directly:**
@@ -28,7 +21,7 @@ exists and why.
 ```bash
 uv run ruff format --check .
 uv run ruff check .
-uv run mypy custom_components/tuya_ble
+uv run mypy
 uv run pytest
 ```
 
@@ -37,140 +30,64 @@ uv run pytest
 
 Both gates mirror CI (`.github/workflows/ci.yml`). Skip this only when the change literally cannot affect lint or tests (e.g., README-only edits).
 
-## Bumping the Home Assistant version
+## Home Assistant version
 
-The Home Assistant version is pinned in two places and **must be updated together**, otherwise CI, HACS and the test harness drift apart:
+The repository always runs on the **latest stable** Home Assistant. Check PyPI and bump before any other change. The version is written in three places that must be equal, and `tests/test_versions.py` fails when they are not:
 
-1. `pyproject.toml` `[dependency-groups] dev` — `homeassistant==<X.Y.Z>` (runtime/CI lint + mypy) **and** `pytest-homeassistant-custom-component==<matching release>` (the test harness ships its own pinned `homeassistant`; the two pins must come from the same HA release, otherwise lint and tests resolve different cores).
-2. `hacs.json` — `"homeassistant": "<X.Y.Z>"` (minimum HA core enforced by HACS).
+1. `pyproject.toml` `[dependency-groups] dev`: `homeassistant==<X.Y.Z>`.
+2. The same group: `pytest-homeassistant[bluetooth]==<X.Y.Z>`. Home Assistant publishes the harness with its own version number. The `bluetooth` extra pins `habluetooth`, which the harness patches: without it, a new lock resolves an incompatible release and every test fails.
+3. `hacs.json`: `"homeassistant": "<X.Y.Z>"`, the minimum HACS enforces.
 
-Verify the pairing on PyPI before committing: the `requires_dist` of `pytest-homeassistant-custom-component` must list the same `homeassistant==<X.Y.Z>` you pinned in `pyproject.toml`.
+`pytest` and `pytest-asyncio` are not pinned directly, because the harness pins them; `pytest-cov` is, because it does not.
 
-`pytest`, `pytest-asyncio` and `pytest-cov` are not pinned directly: the harness pins them, so they move with it. Dependabot ignores both `homeassistant` and the harness.
+`bleak` and `dbus-fast` are pinned to the versions the `bluetooth` integration of that Home Assistant requires, since the harness leaves them out. The same test checks every library of that integration, and Dependabot ignores these two: set them by hand in the bump.
 
-The Bluetooth and USB stack in the `dev` group (the packages listed after the harness in the `ignore` block of `.github/dependabot.yml`) is pinned by Home Assistant's own `bluetooth` and `usb` components, so Dependabot ignores it too and it moves with the Home Assistant bump: in the same change, set each of those pins to the version the new Home Assistant release pins.
+## The `tuya-ble-sdk` library
+
+The protocol and the Tuya account live in the companion SDK [`tuya-ble-sdk`](https://github.com/roquerodrigo/tuya-ble-sdk), pinned with `==` in `manifest.json` and in the `dev` group (`tests/test_manifest.py` keeps the two equal). Dependabot only edits the second one; on its pull requests `.github/workflows/manifest-requirements.yml` carries the pin over to the manifest. A defect of the protocol is fixed there.
+
+- `async_read_data_points` runs one whole session: connect, handshake, one report, disconnect. It is bounded by a deadline of its own (60 s) and disconnects in a `finally`, on a cancellation too.
+- An empty report is an answer: the sensor acknowledges the request and stays quiet when it has nothing to say.
+- `CloudDevice` and `TuyaBleCredentials` print the local key in their `repr`. Never log them.
 
 ## Architecture
 
-One config entry is one physical device, driven by Bluetooth advertisements:
+One config entry is one physical sensor, which runs on a battery, sleeps most of the time and accepts one connection at a time. Everything below follows from that.
 
-```
-config_flow.py   → reads the advertisement, then reads device_id + local_key
-                   from the Tuya account (account.py) or asks for them
-__init__.py      → builds the coordinator and forwards the sensor platform
-coordinator.py   → polls when a reading is due; returns the datapoints
-sensor/          → one class per entity, picked from a per-product table
-```
+### When the sensor is read
 
-### Why the coordinator is not a `DataUpdateCoordinator`
+`TuyaBleReadingCoordinator` extends `ActiveBluetoothDataUpdateCoordinator`: Home Assistant calls `_needs_poll` on an advertisement, and `scan_interval` (options, 900 s by default) is the shortest time between two reads, not a schedule.
 
-The supported devices are battery powered and only listen for a moment after
-they advertise, so `coordinator.py` uses `ActiveBluetoothDataUpdateCoordinator`:
-Home Assistant calls `needs_poll_method` on every advertisement, and
-`scan_interval` (options flow, default 900 s) becomes the minimum spacing
-between two readings rather than a schedule. The coordinator holds no client —
-`TuyaBleClient` is built per poll, connects, reads one report and disconnects.
+- **Advertisements alone are not enough.** Home Assistant drops one whose payload equals the previous one, and these sensors always broadcast the same, so the callback runs once. A timer (`POLL_CHECK_INTERVAL_SECONDS`) hands the last advertisement to the coordinator again. It also brings the entities back when the sensor returns through a weaker proxy, which Home Assistant does not announce.
+- **A read costs a connection.** A Bluetooth proxy has about three, shared by every device behind it, and a failed read holds one for up to a minute. So `poll_interval_seconds` doubles with every consecutive failure, up to an hour, and returns to `scan_interval` on the first success.
+- **A queued read checks the interval again.** Home Assistant runs the read through a `Debouncer` that asks `_needs_poll` only when it schedules a call. A check that happens during a read leaves a call queued, which then runs without asking.
+- **The entry owns the read.** Unloading it cancels the read, waits for the disconnection and shuts the debouncer down. Otherwise a reload opens a second connection, and the read left behind re-arms a timer and may ask for credentials.
 
-**Advertisements alone are not enough**, and this is the non-obvious part.
-Home Assistant returns early from an advertisement whose payload is
-byte-identical to the previous one (`habluetooth.manager`), and these sensors
-broadcast a constant payload — so the callback fires once, when the entry
-loads, and never again. Measured against real hardware, the device was read
-only after a reload, whatever `scan_interval` said. `async_poll_if_due`, wired
-to a `POLL_CHECK_INTERVAL_SECONDS` timer in `async_setup_entry`, therefore
-re-offers the last advertisement to the same `_needs_poll`, which stays the
-single decision point. The timer ticks faster than the interval so a reading is
-not delayed a whole extra cycle by the tick grid.
+### Availability and values
 
-A reading that returns no datapoint is normal — the device acknowledges the
-request and stays quiet unless it has something to report — so the coordinator
-keeps the previous values instead of surfacing an error.
+- The entities are available while a proxy that can connect hears the sensor, whatever the result of the reads. A sensor in reach that cannot be read keeps its last values.
+- A report only has what the sensor wants to say, so `parse_reading` merges it over the last reading. `None` means never reported, or reported in a form that cannot be read. 0 is a value.
+- The setup never waits for the sensor. The entities are unavailable until it is heard, and unknown until the first report.
 
-**A reading costs a connection slot**, and that is the second non-obvious
-part. An ESPHome Bluetooth proxy shares three of them between every device
-behind it, and a read holds one from the first connection attempt until the
-disconnect — up to a minute when the device is asleep or out of range. Two
-things keep that from starving the proxy:
+### When the credentials are asked for again
 
-- `poll_interval_seconds` doubles with every consecutive failed read, up to
-  `MAX_POLL_INTERVAL_SECONDS` (1 h), and drops back to `scan_interval` on the
-  first successful one. Without it a device that always fails is retried at
-  full rate forever.
-- `_async_poll_device` re-checks that a read is due before connecting. Home
-  Assistant drives the poll through a `Debouncer` that consults
-  `needs_poll_method` only when it *schedules* a call, so a read that outlasts
-  `POLL_CHECK_INTERVAL_SECONDS` leaves a call queued and the debouncer then
-  runs it unconditionally — a second connection the interval never allowed
-  for.
+A sensor that rejects the pairing raises `TuyaBleApiClientAuthenticationError`, and reauthentication starts at once. A wrong local key usually does **not** raise it: the sensor ignores the first frame of the handshake, which that key protects (`TuyaBleApiClientHandshakeTimeoutError`). A busy sensor also drops frames, so it takes `SILENT_HANDSHAKES_BEFORE_REAUTH` in a row, with no successful read between them.
 
-The session itself is bounded on the SDK side (`SESSION_TIMEOUT`,
-`CONNECT_TIMEOUT`), so the slot always comes back.
+### Config flow
 
-A `TuyaBleAuthenticationError` from the SDK means the stored local key was
-rejected; the coordinator starts the reauth flow and re-raises.
+- `bluetooth` and `user` find the sensor, and only need its uuid. **The product id is not readable once the sensor is bound to a Tuya account**: it broadcasts an obfuscated value, which still decrypts the uuid. The account names the product, or the manual form asks for it.
+- `bluetooth_confirm`, `reauth_confirm` and `reconfigure` are the same menu, with two ways to provide the credentials: `account` and `manual`. The account is used for one lookup, in an HTTP session of its own, and never stored.
+- The credentials are **not** tried while the flow is open. The sensor is asleep most of the time, so an attempt would time out far more often than it would find a typo.
+- The unique id of the entry is the formatted address, and the one of an entity starts with the address as Home Assistant received it, in capitals.
+- There is no update listener. `TuyaBleOptionsFlow` extends `OptionsFlowWithReload`, and reauth and reconfigure reload through `async_update_reload_and_abort`, also when the entry failed to load. A listener would reload the entry whenever Home Assistant writes to it, which it does when it discovers a sensor that already has one.
 
-A wrong key usually does **not** raise that error: the device never says
-"wrong key", it just drops the handshake frame the key protects, which the SDK
-reports as `TuyaBleHandshakeTimeoutError`. A busy device drops frames too, so
-the coordinator only opens reauth after `SILENT_HANDSHAKES_BEFORE_REAUTH` (3)
-consecutive silent handshakes; any successful read resets the count.
+### Adding a product
 
-### Entry typing
+`products/catalog.py` has the supported products by id, and `sensor/product_sensors.py` the sensors of each one. A product with other datapoints also needs its own parser: the numbers in `api/parsers/reading_parser.py` are those of the SGS01.
 
-The `data/` package holds one TypedDict/dataclass per file. `data/__init__.py`
-defines the `type` aliases — `TuyaBleConfigEntry = ConfigEntry[TuyaBleData]`,
-`TuyaBleDataPoints = Mapping[int, DataPoint]`, `JsonPrimitive`/`JsonValue`/
-`JsonObject` — and re-exports every symbol. `TuyaBleData(coordinator, product,
-integration)` lives in `data/runtime.py`. State lives on `entry.runtime_data`,
-never on `hass.data`.
+### Tests
 
-`data/config_data.py` is what one entry stores: `address` and `product_id` come
-from the advertisement, `uuid` is decrypted from it, and `device_id` /
-`local_key` come from the user's Tuya account.
-
-### Config flow surface
-
-- `async_step_bluetooth` — discovery; parses the advertisement, aborts with
-  `not_supported` when the uuid cannot be read, and sets the unique id from the
-  formatted MAC.
-- `async_step_bluetooth_confirm` — a menu between the two ways to hand over the
-  credentials: `account` and `manual`.
-- `async_step_account` — signs into the Tuya account through `account.py` and
-  reads `device_id`, `local_key` and the product from the record whose uuid (or
-  MAC) matches the device. The account credentials are used for that one lookup
-  and never written to the entry.
-- `async_step_manual` — asks for `device_id` and `local_key`, plus the product
-  when neither the advertisement nor the account named it.
-- `async_step_user` — lists the supported devices seen nearby.
-- `async_step_reauth` / `async_step_reauth_confirm` and
-  `async_step_reconfigure` — the same menu, adopting the device from the entry
-  first; both funnel into `_async_store`, which updates the entry instead of
-  creating one.
-
-The credentials are **not** tried against the device while the flow is open: it
-is asleep most of the time, so a connection attempt would time out far more
-often than it would catch a typo. `_validate` only rejects what cannot possibly
-work; a wrong local key surfaces later as a reauth prompt, once the device
-has ignored enough handshakes (see the coordinator section above).
-
-### Products
-
-`products.py` is the catalogue of supported devices, keyed by product id.
-`sensor/` maps the same key to the entity classes that product exposes, so a
-second device is a table entry rather than a new platform.
-
-The product id is **not** reliably readable from the air: a device bound to a
-Tuya account broadcasts an obfuscated value in its place (those bytes still
-decrypt the uuid — they are the key material — but they name no product).
-Discovery therefore only requires the uuid, and the product is asked for
-whenever the advertisement did not name it.
-
-### Diagnostics
-
-`diagnostics.py` returns `TuyaBleDiagnosticsPayload`. `device_id`, `local_key`
-and `uuid` are redacted via `async_redact_data` (driven by
-`TO_REDACT: frozenset[str]`); the dump also carries a summary of the last
-advertisement and the last datapoint report.
+The suite runs on the real `bluetooth` component and on the real SDK. Only the edges are fake: `tests/bluetooth_proxy.py` is the scanner, `tests/soil_sensor.py` speaks the protocol in place of `establish_connection`, and `tests/clock.py` moves the monotonic clock of the whole Bluetooth stack. Make the sensor fail the way the real one does, such as with another local key, and never replace a class of the integration. `tests/test_compatibility.py` holds what existing installations have stored and may only change together with a migration.
 
 ## Device and protocol notes
 
