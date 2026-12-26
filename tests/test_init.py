@@ -44,18 +44,6 @@ async def test_an_unknown_product_refuses_to_set_up(
     assert entry.state is ConfigEntryState.SETUP_ERROR
 
 
-async def test_changing_an_option_reloads_the_entry(hass, setup_integration):
-    from homeassistant.const import CONF_SCAN_INTERVAL
-
-    hass.config_entries.async_update_entry(
-        setup_integration, options={CONF_SCAN_INTERVAL: 120}
-    )
-    await hass.async_block_till_done()
-
-    assert setup_integration.state is ConfigEntryState.LOADED
-    assert setup_integration.runtime_data.coordinator._scan_interval_seconds == 120
-
-
 @pytest.mark.usefixtures("setup_integration")
 async def test_the_device_is_registered_by_its_bluetooth_connection(hass):
     from homeassistant.helpers import device_registry as dr

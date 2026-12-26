@@ -3,7 +3,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER
+from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER, ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 from tuya_ble_sdk import (
     CloudDevice,
@@ -485,3 +485,51 @@ async def test_the_picker_hides_a_device_already_configured(hass, config_entry):
 
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_devices_found"
+
+
+@pytest.fixture
+def setups():
+    """Count how many times an entry is set up."""
+    from custom_components import tuya_ble
+
+    with patch.object(
+        tuya_ble, "async_setup_entry", wraps=tuya_ble.async_setup_entry
+    ) as setup:
+        yield setup
+
+
+@pytest.mark.parametrize("start", ["start_reauth_flow", "start_reconfigure_flow"])
+async def test_new_credentials_reload_a_loaded_entry_once(
+    hass, setup_integration, setups, start
+):
+    result = await getattr(setup_integration, start)(hass)
+    result = await _choose(hass, result, "manual")
+    await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"device_id": DEVICE_ID, "local_key": "newlocalkey"}
+    )
+    await hass.async_block_till_done()
+
+    assert setup_integration.state is ConfigEntryState.LOADED
+    assert setups.await_count == 1
+
+
+@pytest.mark.usefixtures("enable_custom_integrations", "mock_client")
+async def test_reconfigure_recovers_an_entry_of_an_unsupported_product(
+    hass, config_entry
+):
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry, data={**config_entry.data, "product_id": "unknown0"}
+    )
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    assert config_entry.state is ConfigEntryState.SETUP_ERROR
+
+    result = await config_entry.start_reconfigure_flow(hass)
+    result = await _choose(hass, result, "manual")
+    await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**CREDENTIALS, "product_id": PRODUCT_ID}
+    )
+    await hass.async_block_till_done()
+
+    assert config_entry.data["product_id"] == PRODUCT_ID
+    assert config_entry.state is ConfigEntryState.LOADED
