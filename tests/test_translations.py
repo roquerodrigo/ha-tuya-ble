@@ -119,3 +119,14 @@ def test_placeholders_match_en(path):
     english = json.loads((TRANSLATIONS_DIR / "en.json").read_text(encoding="utf-8"))
     locale = json.loads(path.read_text(encoding="utf-8"))
     assert _placeholders(locale) == _placeholders(english)
+
+
+@pytest.mark.parametrize("path", _translation_files(), ids=lambda path: path.stem)
+def test_every_field_of_a_form_is_described(path):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    steps = [*data["config"]["step"].items(), *data["options"]["step"].items()]
+    assert {
+        name: step["data"].keys() - step.get("data_description", {}).keys()
+        for name, step in steps
+        if "data" in step
+    } == {"user": set(), "account": set(), "manual": set(), "init": set()}
