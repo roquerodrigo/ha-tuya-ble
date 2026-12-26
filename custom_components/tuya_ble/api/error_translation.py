@@ -1,21 +1,26 @@
 """Map the errors of the SDK onto those of the clients."""
 
 from contextlib import contextmanager
+from traceback import format_exception
 from typing import TYPE_CHECKING
 
+from bleak.exc import BleakError
 from tuya_ble_sdk import (
     TuyaBleAuthenticationError,
     TuyaBleCloudError,
     TuyaBleConnectionError,
+    TuyaBleError,
     TuyaBleHandshakeTimeoutError,
 )
 
+from .address_mask import mask_addresses
 from .exceptions import (
     TuyaBleApiClientAuthenticationError,
     TuyaBleApiClientCommunicationError,
     TuyaBleApiClientError,
     TuyaBleApiClientHandshakeTimeoutError,
     TuyaBleApiClientResponseError,
+    TuyaBleApiClientUnexpectedError,
 )
 
 if TYPE_CHECKING:
@@ -23,34 +28,36 @@ if TYPE_CHECKING:
 
 
 @contextmanager
-def translated_errors(address: str | None = None) -> Iterator[None]:
+def translated_errors() -> Iterator[None]:
     """
     Raise the errors of the SDK as errors of the client.
 
-    The Bluetooth stack may also raise errors the SDK does not know, which count as a
-    failure like the others. The address of the sensor is left out of the text, which
-    ends up in the log.
+    The Bluetooth stack may also raise errors the SDK lets through. The text of all of
+    them ends up in the log, so it holds no address.
     """
     try:
         yield
     except TuyaBleAuthenticationError as exception:
-        msg = _describe(exception, address)
+        msg = _describe(exception)
         raise TuyaBleApiClientAuthenticationError(msg) from exception
     except TuyaBleHandshakeTimeoutError as exception:
-        msg = _describe(exception, address)
+        msg = _describe(exception)
         raise TuyaBleApiClientHandshakeTimeoutError(msg) from exception
-    except TuyaBleConnectionError as exception:
-        msg = _describe(exception, address)
+    except (TuyaBleConnectionError, BleakError, OSError, EOFError) as exception:
+        msg = _describe(exception)
         raise TuyaBleApiClientCommunicationError(msg) from exception
     except TuyaBleCloudError as exception:
-        msg = _describe(exception, address)
+        msg = _describe(exception)
         raise TuyaBleApiClientResponseError(msg) from exception
+    except TuyaBleError as exception:
+        raise TuyaBleApiClientError(_describe(exception)) from exception
     except Exception as exception:
-        msg = _describe(exception, address)
-        raise TuyaBleApiClientError(msg) from exception
+        details = mask_addresses("".join(format_exception(exception)))
+        raise TuyaBleApiClientUnexpectedError(
+            _describe(exception), details
+        ) from exception
 
 
-def _describe(exception: Exception, address: str | None) -> str:
+def _describe(exception: Exception) -> str:
     """Return the text of an error, or its name when it has none."""
-    text = str(exception) or type(exception).__name__
-    return text.replace(address, "the sensor") if address else text
+    return mask_addresses(str(exception)) or type(exception).__name__

@@ -23,6 +23,7 @@ from ..api import (
     TuyaBleApiClientCommunicationError,
     TuyaBleApiClientError,
     TuyaBleApiClientHandshakeTimeoutError,
+    TuyaBleApiClientUnexpectedError,
 )
 from ..const import (
     LOGGER,
@@ -77,6 +78,7 @@ class TuyaBleReadingCoordinator(ActiveBluetoothDataUpdateCoordinator["TuyaBleRea
         self._scan_interval_seconds = scan_interval_seconds
         self._silent_handshakes = 0
         self._failed_reads = 0
+        self._has_logged_a_bug = False
 
     @property
     def poll_interval_seconds(self) -> float:
@@ -180,6 +182,7 @@ class TuyaBleReadingCoordinator(ActiveBluetoothDataUpdateCoordinator["TuyaBleRea
             LOGGER.info("Entry %s: the sensor answers again", self._entry_id)
         self._failed_reads = 0
         self._silent_handshakes = 0
+        self._has_logged_a_bug = False
         return reading
 
     def _handle_failure(self, exception: TuyaBleApiClientError) -> None:
@@ -189,7 +192,7 @@ class TuyaBleReadingCoordinator(ActiveBluetoothDataUpdateCoordinator["TuyaBleRea
         The sensor does not say that a local key is wrong. It ignores the handshake,
         which a busy sensor also does, so only several in a row count as a refusal.
         """
-        if self._failed_reads:
+        if self._failed_reads or isinstance(exception, TuyaBleApiClientUnexpectedError):
             level = DEBUG
         elif isinstance(exception, TuyaBleApiClientCommunicationError):
             level = INFO
@@ -203,6 +206,14 @@ class TuyaBleReadingCoordinator(ActiveBluetoothDataUpdateCoordinator["TuyaBleRea
             self.poll_interval_seconds,
             exception,
         )
+        if (
+            isinstance(exception, TuyaBleApiClientUnexpectedError)
+            and not self._has_logged_a_bug
+        ):
+            self._has_logged_a_bug = True
+            LOGGER.error(
+                "Entry %s: unexpected failure\n%s", self._entry_id, exception.details
+            )
         if isinstance(exception, TuyaBleApiClientHandshakeTimeoutError):
             self._silent_handshakes += 1
         if (
