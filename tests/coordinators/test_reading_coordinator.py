@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -270,3 +272,42 @@ async def test_an_advertisement_no_proxy_can_connect_to_does_not_count(
     await advertise(connectable=False)
     assert moisture() == STATE_UNAVAILABLE
     assert soil_sensor.connections == 0
+
+
+@pytest.fixture
+async def mid_read(hass, loaded_entry, advertise, soil_sensor):
+    """Return a loaded entry whose sensor is connected and has not answered yet."""
+    soil_sensor.answers = False
+    with patch("tuya_ble_sdk.client.RESPONSE_TIMEOUT", 60):
+        await advertise(wait_background_tasks=False)
+        await soil_sensor.connected.wait()
+        yield loaded_entry
+
+
+async def test_unloading_during_a_read_releases_the_sensor(
+    hass, mid_read, clock, soil_sensor
+):
+    assert await hass.config_entries.async_unload(mid_read.entry_id)
+    assert mid_read.state is ConfigEntryState.NOT_LOADED
+    assert soil_sensor.open_links == 0
+    await clock.fire(CHECK_SECONDS)
+    assert soil_sensor.connections == 1
+    assert not reauth_flows(hass)
+
+
+async def test_reloading_during_a_read_never_opens_a_second_link(
+    hass, mid_read, advertise, soil_sensor
+):
+    soil_sensor.answers = True
+    await hass.config_entries.async_reload(mid_read.entry_id)
+    await advertise()
+    assert soil_sensor.connections == 2
+    assert soil_sensor.most_open_links == 1
+    assert soil_sensor.open_links == 0
+
+
+async def test_stopping_home_assistant_during_a_read_releases_the_sensor(
+    hass, mid_read, soil_sensor
+):
+    await hass.async_stop(force=True)
+    assert soil_sensor.open_links == 0

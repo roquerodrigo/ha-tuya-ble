@@ -61,6 +61,7 @@ class SoilSensor:
         self.most_open_links = 0
         self.may_connect = asyncio.Event()
         self.may_connect.set()
+        self.connected = asyncio.Event()
         self._notify = None
         self._reassembler = PacketReassembler()
         self._sequence_number = 100
@@ -74,6 +75,7 @@ class SoilSensor:
         self.open_links += 1
         self.most_open_links = max(self.most_open_links, self.open_links)
         self._reassembler = PacketReassembler()
+        self.connected.set()
         return self
 
     async def start_notify(self, _characteristic, callback) -> None:
